@@ -1,7 +1,7 @@
 # Security Policy
 
-Version: v0.1.x  
-Last reviewed: 2026-04-10
+Version: v0.6.0  
+Last reviewed: 2026-12-07
 
 ---
 
@@ -9,8 +9,8 @@ Last reviewed: 2026-04-10
 
 | Version | Supported |
 |---|---|
-| 0.1.x (current) | Yes — security fixes backported |
-| < 0.1.0 | No |
+| 0.6.x (current) | Yes — security fixes released |
+| < 0.6.0 | No |
 
 ---
 
@@ -19,17 +19,18 @@ Last reviewed: 2026-04-10
 ### In scope
 
 - Vulnerabilities in detection logic that cause systematic failure to detect a known-bad pattern class
-- Vulnerabilities allowing a malformed input file to execute arbitrary code or escape the process sandbox
+- Vulnerabilities allowing a malformed input file to execute arbitrary code or escape the OS process sandbox (macOS Seatbelt / Linux seccomp-bpf)
+- Leaks of raw matched secret values or password-manager vault plaintext into logs, error messages, exports, `vault.idx`, or `suppressions.json`
 - Issues with the release pipeline that allow a tampered binary to pass signature verification
-- Logic errors in redaction output that cause unredacted secrets to appear in redacted files
+- Logic errors in format-safe redaction output that cause unredacted secrets to remain in redacted files
 - Supply chain issues in direct Cargo dependencies
 
 ### Out of scope
 
 - False negatives on novel secret formats not covered by any built-in or user-supplied rule
-- Performance issues
+- Performance issues that do not cause denial of service on bounded input
 - Vulnerabilities requiring physical access to the machine
-- Security issues in third-party LLM providers
+- Security issues in third-party LLM providers or editors
 
 ---
 
@@ -37,15 +38,17 @@ Last reviewed: 2026-04-10
 
 Do **not** open a public GitHub issue for security vulnerabilities.
 
-Send a report to: **security@sanitai.dev**
+Report privately via **GitHub Security Advisories**:
 
-Include:
+- https://github.com/thepixelabs/sanitai/security/advisories/new
+
+Please include:
 - Description of the vulnerability and potential impact
-- Steps to reproduce, with a minimal input file if applicable (use synthetic data, no real credentials)
+- Steps to reproduce, with a minimal input file if applicable (use synthetic data, never real credentials)
 - SanitAI version (`sanitai --version`)
 - OS and architecture
 
-**Response SLA:**
+**Target response timeline:**
 
 | Severity | Acknowledgement | Initial assessment | Target patch |
 |---|---|---|---|
@@ -56,35 +59,38 @@ Include:
 
 ---
 
-## Trust model
+## Trust model & local storage
 
-SanitAI is offline-only. At runtime it makes no network connections. No conversation content, findings, or metadata leave the device. This is enforced by design — there is no setting that enables network access.
+- **100% offline, zero telemetry:** SanitAI makes zero network connections at runtime. There is no analytics, crash reporting, update check, or setting that enables network access.
+- **OS-level sandboxing:** Before reading untrusted input, SanitAI applies a macOS Seatbelt profile denying IP networking or a Linux seccomp-bpf syscall filter. Verify locally with `sanitai verify`, `strace -e trace=network`, or `sudo fs_usage -w -f network sanitai`.
+- **100% stateless scans (no `history.db` treasure map):** SanitAI never writes scan results, matched file paths, line numbers, byte offsets, excerpts, or secrets to disk. All scan findings live strictly in RAM and disappear when the process exits, and `sanitai scan` applies a read-only OS sandbox with zero user-directory write access. TUI suppressions store only opaque 8-char fingerprints in `suppressions.json` (no file paths, no excerpts, no secrets). Nothing leaves the device.
+- **Password-manager vault matching:** `--vault <file|->` holds parsed secrets exclusively in RAM (never written to disk) and zeroizes all buffers on drop. Opt-in `sanitai vault index` stores only 16-byte truncated keyed HMAC-SHA256 digests (`vault.idx`) and a random 32-byte key (`vault.key`), both mode `0o600`, with zero plaintext passwords on disk (minimum length 8). Because both files reside on the local device, an attacker who already has local read access to both files can test candidate guesses offline; run `sanitai vault clear` to overwrite and remove both files at any time.
 
 ---
 
 ## Verifying release signatures
 
-All release binaries are signed using cosign in keyless mode via GitHub Actions OIDC.
+All release tarballs are signed using [cosign](https://docs.sigstore.dev/cosign/overview/) in keyless mode via GitHub Actions OIDC, and accompanied by SHA-256 checksums and a CycloneDX SBOM (`sbom.cyclonedx.json`).
 
 ```sh
 cosign verify-blob \
-  --certificate sanitai-<platform>.cert \
-  --signature sanitai-<platform>.sig \
+  --certificate sanitai-0.6.0-x86_64-unknown-linux-gnu.tar.gz.cert \
+  --signature sanitai-0.6.0-x86_64-unknown-linux-gnu.tar.gz.sig \
   --certificate-identity \
-    "https://github.com/sanitai/sanitai/.github/workflows/release.yml@refs/heads/main" \
-  --certificate-oidc-issuer \
-    "https://token.actions.githubusercontent.com" \
-  sanitai-<platform>
+    "https://github.com/thepixelabs/sanitai/.github/workflows/build-release.yml@refs/tags/v0.6.0" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  sanitai-0.6.0-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 Expected output: `Verified OK`
 
-| Platform | Suffix |
+| Platform | Release archive |
 |---|---|
-| Linux x86-64 | `linux-amd64` |
-| Linux ARM64 | `linux-arm64` |
-| macOS x86-64 | `darwin-amd64` |
-| macOS ARM64 | `darwin-arm64` |
+| macOS Apple Silicon (ARM64) | `sanitai-<version>-aarch64-apple-darwin.tar.gz` |
+| macOS Intel (x86-64) | `sanitai-<version>-x86_64-apple-darwin.tar.gz` |
+| Linux x86-64 (glibc) | `sanitai-<version>-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux ARM64 (glibc) | `sanitai-<version>-aarch64-unknown-linux-gnu.tar.gz` |
+| Linux x86-64 (musl static) | `sanitai-<version>-x86_64-unknown-linux-musl.tar.gz` |
 
 ---
 

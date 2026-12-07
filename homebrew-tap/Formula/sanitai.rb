@@ -1,30 +1,33 @@
 # typed: false
 # frozen_string_literal: true
 
+# Reference Homebrew formula template.
+# On every tagged release, `.github/workflows/build-release.yml` automatically
+# updates version URLs and SHA-256 checksums via PR against the external
+# `thepixelabs/homebrew-tap` repository (`brew install thepixelabs/tap/sanitai`).
 class Sanitai < Formula
-  desc "Scan LLM conversation histories for leaked secrets"
-  homepage "https://github.com/sanitai/sanitai"
+  desc "Scan local AI chat histories and configs for leaked secrets — 100% offline"
+  homepage "https://sanitai.pixelabs.net"
   license "MIT"
-  version "0.0.0" # replaced by update-formula.yml on every release
 
   on_macos do
     on_arm do
-      url "https://github.com/sanitai/sanitai/releases/download/v#{version}/sanitai-#{version}-aarch64-apple-darwin.tar.gz"
+      url "https://github.com/thepixelabs/sanitai/releases/download/v0.6.0/sanitai-0.6.0-aarch64-apple-darwin.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000000"
     end
     on_intel do
-      url "https://github.com/sanitai/sanitai/releases/download/v#{version}/sanitai-#{version}-x86_64-apple-darwin.tar.gz"
+      url "https://github.com/thepixelabs/sanitai/releases/download/v0.6.0/sanitai-0.6.0-x86_64-apple-darwin.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000000"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/sanitai/sanitai/releases/download/v#{version}/sanitai-#{version}-aarch64-unknown-linux-musl.tar.gz"
+      url "https://github.com/thepixelabs/sanitai/releases/download/v0.6.0/sanitai-0.6.0-aarch64-unknown-linux-gnu.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000000"
     end
     on_intel do
-      url "https://github.com/sanitai/sanitai/releases/download/v#{version}/sanitai-#{version}-x86_64-unknown-linux-musl.tar.gz"
+      url "https://github.com/thepixelabs/sanitai/releases/download/v0.6.0/sanitai-0.6.0-x86_64-unknown-linux-gnu.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000000"
     end
   end
@@ -33,18 +36,8 @@ class Sanitai < Formula
     bin.install "sanitai"
   end
 
-  def post_install
-    (bash_completion/"sanitai").write \
-      Utils.safe_popen_read(bin/"sanitai", "completions", "bash") rescue nil
-    (zsh_completion/"_sanitai").write \
-      Utils.safe_popen_read(bin/"sanitai", "completions", "zsh") rescue nil
-    (fish_completion/"sanitai.fish").write \
-      Utils.safe_popen_read(bin/"sanitai", "completions", "fish") rescue nil
-  end
-
   test do
     assert_match version.to_s, shell_output("#{bin}/sanitai --version")
-    (testpath/"canary.txt").write("SANITAI_FAKE sk-test-1234567890abcdef1234567890abcdef\n")
-    system bin/"sanitai", "scan", "--file", testpath/"canary.txt"
+    system bin/"sanitai", "verify", "--no-sandbox"
   end
 end

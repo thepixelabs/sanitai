@@ -2,269 +2,257 @@
 
 <a href="https://sanitai.pixelabs.net"><img src="docs/nix-float.svg" align="right" width="200" alt="Nix the Raccoon — SanitAI mascot"/></a>
 
-**Find secrets in your LLM chat history before someone else does.**
+**Find and redact leaked secrets in your local AI chat history before someone else does.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform: Linux macOS](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey.svg)](#install)
 [![CI](https://github.com/thepixelabs/sanitai/actions/workflows/ci.yml/badge.svg)](https://github.com/thepixelabs/sanitai/actions)
 
-SanitAI scans your Claude and ChatGPT conversation exports for leaked API keys, credentials, and personal data — entirely on your machine. No network calls. No cloud. No copies of your data leave the device.
+SanitAI strictly scans your local AI coding assistants, chat histories, MCP configs, and AI web exports for leaked API keys, passwords, certificates, credit cards, and password-manager vault secrets — **100% offline, multi-core, OS-sandboxed, zero network calls, zero telemetry.** Regular source code and project files are always skipped.
 
 ---
 
 ## Why SanitAI
 
-You paste a `.env` file into Claude to debug a config issue. You ask ChatGPT to review a script that contains a database URL. Six months later, you export your conversation history and realise those secrets have been sitting in plain text inside a JSON file on your laptop — and in every backup, sync, and export you've made since.
+You paste a `.env` file into Claude Code to debug an auth issue. You share a database URL in Cursor, a PEM key in ChatGPT, or an `op://` reference in Copilot Chat. Months later, those credentials are still sitting in plaintext inside JSONL logs, SQLite databases, MCP configs, and backup archives on your laptop.
 
-- **Your chat history is now a sensitive corpus.** Months of debugging sessions, code reviews, and "look at this error" pastes pile up secrets you forgot you ever shared. Treat the export the way you'd treat a backup of `~/.aws/`.
-- **Cloud scanners are the wrong tool.** Uploading conversation exports to a SaaS scanner trades one leak for another. SanitAI never opens a socket — verify with `strace` if you don't trust us.
-- **Detection beats deletion.** Knowing *which* conversation leaked which key tells you whose key to rotate, where, and when. A blanket "delete everything" doesn't.
-- **Bring your own rules.** Cloud-provider key formats are covered out of the box; internal tokens, customer IDs, and project-specific secrets are one YAML file away.
-
-SanitAI finds them. In seconds.
+- **Strictly AI conversations & exports — zero repo noise.** Auto-discovers 12+ AI tools locally (`sanitai scan` or `sanitai tui`), or parses exported folders/`.zip` archives while automatically skipping regular source code, `.env` files, and binaries.
+- **Blazing multi-core scanning.** Streams huge 300 MB+ transcripts in bounded memory across all CPU cores with live progress, plus `--since 7d` and `--source claude,opencode` filters.
+- **Offline & OS-sandboxed.** Never opens a socket. Before reading untrusted input, SanitAI locks itself inside macOS Seatbelt (denying IP networking) or Linux seccomp-bpf.
+- **Universal password-manager vault checks.** Catch exact leaked passwords, cards, and private keys from 1Password (`.1pux`, CLI JSON, `--op-items`), LastPass, Bitwarden, Apple Passwords, KeePassXC, Chrome/Firefox CSV, and Proton Pass — either zero-disk in RAM (`--vault -`) or via an opt-in one-way `0o600` HMAC-SHA256 index (`sanitai vault index`).
+- **Format-safe redaction.** `sanitai redact` cleans AI conversation JSONL, JSON, and ZIP exports without corrupting structure, writing a `.sanitized` copy by default.
 
 ---
 
 ## Install
 
-**Homebrew (macOS and Linux)**
+**Homebrew (macOS & Linux)**
 
 ```sh
 brew install thepixelabs/tap/sanitai
 ```
 
-**curl installer (Linux and macOS)**
+**GitHub Releases (pre-built signed tarballs)**
+
+Download macOS (`aarch64`/`x86_64`) and Linux (`x86_64`/`aarch64` glibc, `x86_64` musl) archives with cosign signatures, SHA-256 checksums, and CycloneDX SBOM from [GitHub Releases](https://github.com/thepixelabs/sanitai/releases).
+
+**Build from source (Rust 1.87+)**
 
 ```sh
-curl -fsSL https://releases.sanitai.dev/install.sh | sh
+cargo install --git https://github.com/thepixelabs/sanitai sanitai-cli
 ```
-
-Verify the binary signature before running anything (see [Trust model](#trust-model)).
-
-**Cargo (build from source)**
-
-```sh
-cargo install sanitai
-```
-
-**Requirements:** Rust 1.78+ if building from source. No runtime dependencies for the released binary.
 
 ---
 
 ## Quick start
 
 ```sh
-sanitai scan ~/Downloads/claude_export.zip
+sanitai                           # ANSI Nix welcome banner + quick-start commands
+sanitai tui                       # Interactive TUI: scan all AI tools, inspect, reveal (`v`), suppress, redact
+sanitai scan                      # Auto-discover & parallel-scan all local AI histories & MCP configs
+sanitai scan --since 7d           # Only scan AI conversations modified in the last 7 days
+sanitai scan --source claude,codex # Restrict auto-discovery to specific AI providers
 ```
 
+Example `sanitai scan` output:
+
+```text
+◉‿◉ SanitAI v0.6.0 · 18 file(s), 2,140 turn(s) scanned
+
+[HIGH  ] AWS Access Key  AKIA••••••••MPLE  [a1b2c3d4]  ×2 in 2 files
+         why: matches the provider's documented key format
+         ctx: export AWS_ACCESS_KEY_ID=[FP:a1b2c3d4]
+         ~/.claude/projects/app/session.jsonl  L47  bytes=312..332
+
+[HIGH  ] OpenAI Project Key  sk-pro••••••••9kQz  [8f3e12a9]
+         why: matches the provider's documented key format
+         ctx: "OPENAI_API_KEY": "[FP:8f3e12a9]"
+         ~/.cursor/mcp.json  L12  bytes=88..144
+
+[MEDIUM] Password Assignment  hunter••••••••2026  [7d1b6f02]
+         why: password assigned in config or shell snippet
+         ctx: SMTP_PASSWORD="[FP:7d1b6f02]"
+         ~/.codex/sessions/2026-12-01.jsonl  L12  bytes=201..234
+
+[HIGH  ] Credit Card (Visa)  4532••••••••0366  [2e5a9c18]
+         why: Luhn-validated payment card number
+         ctx: card number for invoice: [FP:2e5a9c18]
+         ~/Downloads/chatgpt_export.zip  msg 8  bytes=410..429
+
+4 distinct secret(s), 5 finding(s) across 18 file(s).
 ```
-SanitAI v0.1.0 — local scan, no network
-Parsing: claude_export.zip (Claude format)
 
-Scanning 1,842 messages across 94 conversations...
+### Interactive TUI
 
-FINDINGS (4)
-────────────────────────────────────────────────────────────────
- HIGH  AWS Access Key        conversation_47.json:line 312
-       AKIA[REDACTED]        matched: aws_access_key_id pattern
+`sanitai tui [PATH]` opens a terminal UI with Nix the Raccoon to scan all auto-discovered AI tools or a custom AI chat path, browse findings grouped by AI tool and project with a live split detail pane, filter by AI provider (`a`), toggle in-place secret reveal (`v`), perform format-safe redaction, manage suppressions and ignore patterns, export JSON reports on demand, and edit settings. All scan results live strictly in RAM and vanish when you exit.
 
- HIGH  Generic API Key       conversation_12.json:line 88
-       sk-[REDACTED]         matched: high-entropy bearer token
+### Format-safe redaction
 
- MED   Email address         conversation_91.json:line 201
-       j****@example.com     matched: RFC 5322 address heuristic
-
- LOW   Internal hostname     conversation_03.json:line 44
-       db.internal.corp      matched: internal TLD heuristic
-────────────────────────────────────────────────────────────────
-4 findings in 1,842 messages (0.8 s)
-
-Run `sanitai redact` to remove findings from a copy of the export.
+```sh
+sanitai redact ~/.claude/projects/app/session.jsonl                 # writes session.jsonl.sanitized
+sanitai redact --mode mask-with-type -o clean.zip export.zip        # replaces with [AWS_ACCESS_KEY_ID]
+sanitai redact --in-place ~/.claude/projects/app/session.jsonl      # atomic in-place replacement
 ```
 
-No finding left the machine. The original file was not modified.
+Supports AI conversation JSONL, JSON, and ZIP exports (`--mode mask|mask-with-type|hash|partial|vault-ref`, `--mask <STR>`, `--stdout`, optional `--findings <FILE>`). Safely refuses binary SQLite databases so IDE state is never corrupted.
 
-### What to try next
+### Universal password-manager vault checks
 
-- `sanitai redact <export>` — produce a redacted copy alongside the original
-- `sanitai redact --in-place <export>` — replace the original (use carefully)
-- `sanitai redact --mask-with-type <export>` — replace each match with its type label, e.g. `[AWS_ACCESS_KEY]`
-- `sanitai config validate` — lint your config before scheduling automated scans
-- Drop a YAML file into `~/.config/sanitai/rules/` to add a custom detector
+Catch context-free leaked passwords, payment cards, and private keys stored in **1Password** (`.1pux`, CLI JSON, or item names), **LastPass**, **Bitwarden**, **Apple Passwords**, **KeePassXC**, **Chrome/Edge/Brave/Firefox CSV**, **Proton Pass**, **Dashlane**, and **Keeper** — 100% offline:
 
----
+**Option A — Zero-disk piped check (secrets stay in RAM only, zeroized on exit):**
 
-## Features
+```sh
+# 1Password CLI (actual secret values + item titles)
+op item list --format json | op item get - --reveal --format json | sanitai scan --vault -
 
-| Feature | What it means |
-|---|---|
-| **Offline by design** | Zero network connections at runtime. Verifiable with `strace` (Linux) or `fs_usage` (macOS). |
-| **Multi-source parsing** | Claude (claude.ai) and ChatGPT (chat.openai.com) `conversations.json` ZIP exports out of the box. Parser is pluggable from detection logic — adding a source doesn't change matching. |
-| **Layered detection** | Regex against known cloud-provider prefixes, Shannon-entropy scoring for high-entropy strings, context-keyword heuristics, and PEM-block matching. |
-| **Custom rules** | YAML files in `~/.config/sanitai/rules/` add detectors with regex + optional minimum entropy + context keywords. |
-| **Three redaction modes** | Copy-then-redact (default), in-place redact, or mask-with-type for human-readable output. |
-| **Severity-tiered output** | `HIGH` / `MED` / `LOW` so you can grep, pipe, and gate on what matters. Configurable `min_severity` floor. |
-| **No telemetry** | No analytics, no crash reporting, no usage pinging. |
-| **Signed binaries** | Release binaries are signed with [cosign](https://docs.sigstore.dev/cosign/overview/). |
-| **XDG-compliant config** | `~/.config/sanitai/config.toml` — every field optional. |
+# LastPass CLI / Bitwarden CLI / exported CSV or .1pux
+lpass export | sanitai scan --vault -
+bw list items | sanitai scan --vault -
+sanitai scan --vault ~/Downloads/passwords-export.csv
+```
+
+**Option B — Opt-in one-way HMAC-SHA256 vault index (zero plaintext on disk):**
+
+```sh
+sanitai vault index ~/Downloads/1password-backup.1pux   # or pipe from CLI with `-`
+sanitai scan                                            # automatically checks vault.idx
+sanitai vault status                                    # inspect entry count & path
+sanitai vault clear                                     # securely wipe vault.key & vault.idx
+```
+
+`vault.idx` and `vault.key` are written with mode `0o600` using a per-machine random key and truncated HMAC-SHA256 digests (minimum secret length 8). Pass `--no-vault-index` to skip auto-loading on any scan.
+
+**Option C — Item-name-only check (never reveals secret values):**
+
+```sh
+op item list --format json | sanitai scan --op-items -
+```
+
+You can also pass a saved JSON dump (`--op-items items.json`) or a newline-delimited watchlist (`--watchlist terms.txt`).
 
 ---
 
 ## Supported sources
 
-| Source | Export format | Parser |
-|---|---|---|
-| Claude (claude.ai) | `conversations.json` ZIP export | Built-in |
-| ChatGPT (chat.openai.com) | `conversations.json` ZIP export | Built-in |
+Auto-discovered by `sanitai discover` / `sanitai scan` / `sanitai tui`, or passed directly as explicit paths:
 
-Additional parsers are planned for future releases. The parser is separate from the detector — adding a new source does not change detection logic.
+| Source | Discovered / supported paths & formats |
+|---|---|
+| **Claude Code** | `~/.claude/projects/**/*.jsonl` (incl. subagents, `thinking`, `tool_use`, `tool_result`, `system`, `progress`, `toolUseResult`) & `~/.claude/history.jsonl` |
+| **Claude Desktop & MCP** | `claude_desktop_config.json`, `Logs/Claude/mcp*.log`, `~/.claude.json`, `~/.cursor/mcp.json`, `~/.mcp.json` |
+| **Claude Web exports** | `conversations.json` and `.zip` exports |
+| **ChatGPT exports** | `conversations.json` and `.zip` exports (incl. code, execution output, reasoning thoughts) |
+| **Cursor** | `workspaceStorage/**/state.vscdb` & `globalStorage/state.vscdb` (`ItemTable` + `cursorDiskKV` `composerData`/`bubbleId`) |
+| **VS Code Copilot Chat** | `workspaceStorage/*/chatSessions/*.{json,jsonl}`, `emptyWindowChatSessions`, Copilot Chat logs (`Code`, `Code - Insiders`, `VSCodium`) |
+| **Gemini CLI, Antigravity & Takeout** | `~/.gemini/tmp/*/chats/session-*.json`, `logs.json`, `~/.gemini/antigravity-cli/brain/*/transcript.jsonl`, `Takeout/My Activity/Gemini Apps/MyActivity.json` |
+| **Codex CLI** | `~/.codex/sessions/**/*.jsonl` & `~/.codex/history.jsonl` |
+| **OpenCode** | `~/.local/share/opencode/opencode.db`, `storage/**/*.json`, `tool-output/*` |
+| **Cline / Roo / Kilo Code** | `tasks/*/{api_conversation_history,ui_messages}.json` |
+| **Aider** | `.aider.chat.history.md`, `.aider.input.history`, `.aider.llm.history` |
+| **Piped stdin** | `sanitai scan -` or `sanitai scan --stdin` for one-off pasted text |
+
+> **Strictly AI conversations & exports:** Passing a directory to `sanitai scan <dir>` or `sanitai tui <dir>` only scans recognized AI conversation files, MCP configs, and `.zip` conversation exports — regular source code, `.env` files, and binaries are always skipped.
 
 ---
 
 ## Detection capabilities
 
-| Category | Examples | Method |
-|---|---|---|
-| Cloud provider keys | AWS, GCP, Azure, Stripe, Twilio | Regex against known prefixes |
-| Generic secrets | High-entropy strings in key=value context | Shannon entropy + heuristic |
-| Bearer tokens | `Authorization:` headers, `sk-` prefixes | Regex + context heuristic |
-| Database URLs | `postgres://`, `mysql://`, `mongodb+srv://` | Regex |
-| Private keys | PEM blocks (`BEGIN RSA PRIVATE KEY`, etc.) | Regex |
-| Email addresses | RFC 5322 addresses | Heuristic |
-| Phone numbers | E.164 and regional formats | Regex + heuristic |
-| Custom patterns | User-defined YAML rules | Regex + optional entropy |
+139 built-in rules plus universal password-manager vault matching, custom TOML/YAML rules, and offline watchlists:
 
-Detectors run locally in process. No pattern or matched text is sent anywhere.
-
----
-
-## Custom rules
-
-```yaml
-# ~/.config/sanitai/rules/acme-api-key.yaml
-id: acme_api_key
-name: "ACME Corp API Key"
-severity: high
-pattern: "acme_[a-zA-Z0-9]{32}"
-min_entropy: 3.5
-context_keywords: ["api_key", "apikey", "token"]
-```
-
-See [docs/custom-rules.md](docs/custom-rules.md) for the complete schema and examples.
-
----
-
-## How it works
-
-```
-1. PARSE                  2. DETECT                  3. REPORT
-─────────────             ─────────────              ─────────────
-Read export ZIP     →     For each message:    →     Print findings
-Identify format           run regex detectors         by severity
-Extract message           run entropy scorer
-text per turn             run heuristics
-                          apply custom rules
-
-  ~/.config/sanitai/config.toml      severity floor, redaction defaults, rule paths
-  ~/.config/sanitai/rules/*.yaml     custom detectors (optional)
-  $PWD/<export>.redacted.zip          default redaction output (mode: copy)
-```
-
-Everything happens in a single local process. No state is persisted between runs. The parser identifies the export format, walks each conversation's message turns, and hands the text to the detection layer. The detector runs every enabled rule against each message and emits findings tagged with file, line, and severity. The reporter formats by severity tier; the redactor (if invoked) re-emits the export with matched ranges replaced.
-
----
-
-## Configuration
-
-SanitAI reads `~/.config/sanitai/config.toml` (XDG-compliant). All fields are optional.
-
-```toml
-# ~/.config/sanitai/config.toml
-
-[scan]
-min_severity = "low"   # "low" | "medium" | "high"
-disable_detectors = []
-
-[redact]
-mask = "[REDACTED]"
-mask_with_type = false
-
-[rules]
-extra_rules_dirs = ["~/.config/sanitai/rules"]
-```
-
-| Key | Default | Description |
-|---|---|---|
-| `scan.min_severity` | `"low"` | Floor for findings printed and counted. `low` shows everything. |
-| `scan.disable_detectors` | `[]` | Detector IDs to skip. Useful for noisy heuristics in specific corpora. |
-| `redact.mask` | `"[REDACTED]"` | String written in place of each match when `mask_with_type` is `false`. |
-| `redact.mask_with_type` | `false` | When `true`, replace each match with its type label, e.g. `[AWS_ACCESS_KEY]`. |
-| `rules.extra_rules_dirs` | `["~/.config/sanitai/rules"]` | Additional directories scanned for custom-rule YAML files. |
-
-Validate your config:
-
-```sh
-sanitai config validate
-```
+- **Passwords & Auth:** JSON/YAML/TOML/`.env` password & secret assignments (incl. quoted passphrases), HTTP `Authorization: Bearer` / `Basic`, `https://user:pass@host`, CLI flags (`curl -u`, `sshpass -p`, `openssl -passin`, `keytool -storepass`, `docker login -p`, `mysql -p`, macOS `security`), natural-language password disclosures, database URLs (`postgres`, `mysql`, `mongodb`, `redis`, `amqp`, `jdbc`).
+- **1Password Data:** Service Account tokens (`ops_eyJ...`), Secret Keys (`A3-XXXXXX-...`), `op://vault/item/field` references, `OP_*` env tokens, `op item/document/read` CLI commands, plus offline `--op-items` watchlist matching.
+- **Credit Cards & Financial:** Visa, Mastercard, Amex, Discover, JCB, Diners Club (spaced, dashed, or contiguous; Luhn-validated; vendor test cards classified as `TestValue`) and spaced/unspaced IBANs (SWIFT length + mod-97).
+- **Certificates & Cryptographic Keys:** Full-block PEM private keys (RSA/EC/DSA/OpenSSH/PKCS8/PGP, raw or JSON-escaped `\n`), X.509 certificates, CSRs, PKCS#7/12, Age secret keys, PuTTY `.ppk`, WireGuard private keys, Apple signing identities (`Developer ID Application`, `Apple Distribution`), and `.p12`/`.pfx`/`.jks` passphrases.
+- **Cloud, AI & SaaS Tokens:** AWS (Access/STS/Secret/Session), GCP (API keys, OAuth, Service Account), Azure (Storage/SAS), GitHub (6 types), GitLab (13 types), OpenAI (`sk-`, `sk-proj-`, `sk-svcacct-`, `sk-admin-`), Anthropic (`sk-ant-`), Hugging Face, Replicate, Groq, xAI, Perplexity, OpenRouter, Stripe, Square, Supabase, Resend, Tailscale, Cloudflare, Vercel, Fly.io, DigitalOcean, Heroku, PlanetScale, Neon, Render, Netlify, HashiCorp Vault, Doppler, Slack, Discord, Telegram, SendGrid, Mailgun, Mailchimp, Brevo, Twilio, Linear, Notion, Airtable, Asana, Shopify, Atlassian, Datadog, New Relic, PagerDuty, Sentry, Grafana, PostHog, Postman, Docker Hub, npm, PyPI, RubyGems, crates.io, JWTs, Bitcoin WIF/addresses, Ethereum addresses.
+- **Layered Intelligence:** Base64/base64url/hex/URL/gzip/JSON-escape transform decoding, per-file cross-turn reassembly, span reconciliation (specific rules supersede generic), vendor test-value suppression, and conversation context classification.
+- **Custom Rules:** TOML and YAML rules in `~/.config/sanitai/rules/` (or `--rules-dir <DIR>`). See [docs/custom-rules.md](docs/custom-rules.md).
 
 ---
 
 ## Commands
 
-| Command | What it does |
+| Command | Description |
 |---|---|
-| `sanitai scan <path>` | Scan an export file (ZIP) and print findings |
-| `sanitai redact <path>` | Write a redacted copy of the export alongside the original |
-| `sanitai redact --in-place <path>` | Redact and overwrite the original (use with caution) |
-| `sanitai redact --mask <str> <path>` | Replace matched text with a fixed mask |
-| `sanitai redact --mask-with-type <path>` | Replace matched text with the finding type label |
-| `sanitai config validate` | Lint `~/.config/sanitai/config.toml` and any custom rule files |
-| `sanitai --help` | Show help |
-| `sanitai --version` | Show version |
+| `sanitai` | Show ANSI Nix welcome banner & quick-start commands (plain text when piped) |
+| `sanitai tui [PATH]` | Launch interactive TUI for scanning, inspecting, suppressing, and redacting |
+| `sanitai scan [PATH]...` | Parallel-scan auto-discovered AI sources, explicit AI paths, or stdin (`--since <DUR>`, `--source <PROVIDER>`, `--vault <FILE\|->`, `--no-vault-index`, `--stdin`, `-f human\|json\|sarif`, `--confidence high\|medium\|low`, `--ignore <GLOB>`, `--rules-dir <DIR>`, `--op-items <PATH\|->`, `--watchlist <PATH>`, `--list-detectors`, `--show-all`, `--exit-zero`, `--include-synthetic`) |
+| `sanitai vault index\|status\|clear` | Build, inspect, or securely wipe the opt-in one-way HMAC-SHA256 vault index (`0o600` `vault.idx` + `vault.key`) |
+| `sanitai redact <FILE>` | Format-safe redaction for AI conversation JSONL/JSON/ZIP (`--findings`, `--vault`, `--no-vault-index`, `--mode`, `--mask`, `--mask-with-type`, `-o/--output`, `--in-place`, `--stdout`) |
+| `sanitai discover [--files] [--absolute] [--source <P>]` | Show a grouped summary table of local AI providers (pass `--files` for every path) |
+| `sanitai config validate [--rules-dir <DIR>]` | Validate `config.toml` and custom TOML/YAML rules |
+| `sanitai config show` | Print the resolved effective configuration |
+| `sanitai verify [--no-sandbox]` | Self-test OS sandbox and built-in detectors |
 
 ---
 
-## Trust model
+## Configuration
 
-**Offline by design.** SanitAI makes zero network connections at runtime. Verify:
+SanitAI reads `~/.config/sanitai/config.toml` (XDG-compliant, with optional `./sanitai.toml` and `SANITAI_*` env overrides). All fields are optional:
 
-```sh
-# Linux
-strace -e trace=network sanitai scan /path/to/export.zip 2>&1 | grep -v "^strace"
+```toml
+schema_version = 1
 
-# macOS
-sudo fs_usage -w -f network sanitai
+[scan]
+confidence_threshold = 0.50   # >=0.85 high, >=0.50 medium, <0.50 low
+profile = "dev"               # "dev" | "compliance"
+detectors = []                # empty = all enabled
+
+[redact]
+mode = "mask"                 # "mask" | "mask_with_type" | "hash" | "partial" | "vault_ref"
+preserve_structure = true
+
+[policy]
+ignore_patterns = []
+disable_detectors = []
+extra_rules_dirs = ["~/.config/sanitai/rules"]
+watchlist_files = []
+
+[runtime]
+sandbox = true
+
+[tui]
+reveal_secrets = false
 ```
 
-A clean scan produces no output from either command.
+Validate your config and custom rules with `sanitai config validate`.
 
-**No telemetry.** No analytics, no crash reporting, no usage pinging.
+---
 
-**Signed binaries.** Release binaries are signed with [cosign](https://docs.sigstore.dev/cosign/overview/).
+## Trust model & local storage
+
+**Offline & OS-sandboxed.** SanitAI makes zero network connections and collects zero telemetry. Before reading untrusted files, it enforces a macOS Seatbelt profile (denying IP networking) or Linux seccomp-bpf filter. Verify yourself:
+
+```sh
+sanitai verify                                       # built-in sandbox & detector self-test
+strace -e trace=network sanitai scan ./export.zip    # Linux — zero network syscalls
+sudo fs_usage -w -f network sanitai                  # macOS — zero network activity
+```
+
+**Stateless scans — zero "treasure map" on disk.** SanitAI never persists scan results, file paths, byte offsets, excerpts, or secrets to a history database — everything stays in RAM during your session and disappears on exit (and the OS scan sandbox prohibits writing to user directories). On disk, SanitAI only stores your `config.toml`, optional TUI suppressions (`suppressions.json` containing opaque 8-char fingerprints only — no file paths or secrets), and — only if you explicitly opt in via `sanitai vault index` — truncated keyed HMAC-SHA256 digests (`vault.idx`) and a random 32-byte key (`vault.key`), both mode `0o600`, with zero plaintext passwords on disk (wipe anytime via `sanitai vault clear`). See [docs/compliance.md](docs/compliance.md) for GDPR and SOC 2 notes.
+
+**Signed releases.** Every GitHub Release tarball is signed keyless with [cosign](https://docs.sigstore.dev/cosign/overview/) via GitHub Actions OIDC and ships with a CycloneDX SBOM:
 
 ```sh
 cosign verify-blob \
-  --certificate sanitai-linux-amd64.cert \
-  --signature sanitai-linux-amd64.sig \
+  --certificate sanitai-0.6.0-x86_64-unknown-linux-gnu.tar.gz.cert \
+  --signature sanitai-0.6.0-x86_64-unknown-linux-gnu.tar.gz.sig \
   --certificate-identity \
-    "https://github.com/sanitai/sanitai/.github/workflows/release.yml@refs/heads/main" \
+    "https://github.com/thepixelabs/sanitai/.github/workflows/build-release.yml@refs/tags/v0.6.0" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  sanitai-linux-amd64
+  sanitai-0.6.0-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 ---
 
-## Contributing
+## Documentation & contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Security vulnerabilities: see [SECURITY.md](SECURITY.md).
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+- [Custom Rules Reference](docs/custom-rules.md) · [Compliance Reference](docs/compliance.md) · [Security Policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+- MIT License — see [LICENSE](LICENSE).
 
 ## Acknowledgments
 
-SanitAI's detection rules were written from scratch, but the [gitleaks](https://github.com/gitleaks/gitleaks) project (MIT license) served as a reference for which credential formats exist and how to structure a keyword-gated, entropy-filtered ruleset. Where a pattern in `crates/sanitai-detectors/src/regex_detector.rs` was informed by a specific gitleaks rule file, the source is noted in an inline comment. We are grateful to the gitleaks contributors for their public work in this space.
+SanitAI's detection rules were written from scratch, with the [gitleaks](https://github.com/gitleaks/gitleaks) project (MIT license) serving as a reference for credential format coverage and keyword-gated, entropy-filtered rule design. Where a pattern in `crates/sanitai-detectors/src/regex_detector.rs` was informed by a gitleaks rule, it is noted inline.
 
 ---
 
