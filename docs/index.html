@@ -13,32 +13,30 @@
   </script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SanitAI — Scan LLM Conversation History for Leaked API Keys &amp; Credentials</title>
-  <meta name="description" content="Free CLI tool that scans your local LLM conversation history for leaked API keys, database credentials, and PII. 100% offline. No telemetry. No account required." />
+  <title>SanitAI — Scan Local AI Chat Histories &amp; MCP Configs for Leaked Secrets</title>
+  <meta name="description" content="Free offline CLI &amp; TUI that scans Claude Code, Cursor, Copilot Chat, Codex CLI, Gemini CLI, Antigravity, ChatGPT exports, OpenCode, Cline, Aider, and MCP configs for leaked secrets. 139 detectors, vault matching, OS-sandboxed, zero telemetry." />
   <meta name="theme-color" content="#0D0E14" media="(prefers-color-scheme: dark)" />
   <meta name="theme-color" content="#F1EDF5" media="(prefers-color-scheme: light)" />
-  <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-  <link rel="canonical" href="https://sanitai.dev/" />
+  <link rel="canonical" href="https://sanitai.pixelabs.net/" />
 
   <!-- Open Graph -->
   <meta property="og:type" content="website" />
-  <meta property="og:title" content="SanitAI — Your local LLM conversation history contains credentials." />
-  <meta property="og:description" content="Free CLI that scans your local LLM conversation history for leaked API keys, database credentials, and PII. 100% offline. No telemetry. No account." />
-  <meta property="og:url" content="https://sanitai.dev/" />
-  <meta property="og:image" content="https://sanitai.dev/og-image.png" />
-  <meta property="og:image:width" content="1200" />
-  <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="SanitAI terminal scan output — detecting a leaked AWS access key in a local LLM conversation history file" />
+  <meta property="og:title" content="SanitAI — Your AI chat history is a credential store." />
+  <meta property="og:description" content="Free offline CLI &amp; TUI scanning Claude Code, Cursor, Copilot Chat, Codex CLI, Gemini CLI, Antigravity, ChatGPT exports, OpenCode, Cline, Aider, and MCP configs for leaked secrets. OS-sandboxed. Zero telemetry." />
+  <meta property="og:url" content="https://sanitai.pixelabs.net/" />
+  <meta property="og:image" content="https://sanitai.pixelabs.net/nix-hero.png" />
+  <meta property="og:image:width" content="800" />
+  <meta property="og:image:height" content="993" />
+  <meta property="og:image:alt" content="Nix the Raccoon — SanitAI mascot scanning local AI chat histories for leaked secrets" />
   <meta property="og:site_name" content="SanitAI by Pixelabs" />
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="SanitAI — Your local LLM conversation history contains credentials." />
-  <meta name="twitter:description" content="Free CLI. Scans your local LLM conversation history for leaked API keys and PII. 100% offline. No telemetry." />
-  <meta name="twitter:image" content="https://sanitai.dev/og-image.png" />
-  <meta name="twitter:image:alt" content="SanitAI terminal scan output detecting a leaked API key in a local LLM conversation history file" />
+  <meta name="twitter:title" content="SanitAI — Your AI chat history is a credential store." />
+  <meta name="twitter:description" content="Free offline CLI &amp; TUI. Scans 12+ local AI tools, MCP configs, and exports with 139 detectors and zero-disk password-manager vault matching. Zero telemetry." />
+  <meta name="twitter:image" content="https://sanitai.pixelabs.net/nix-hero.png" />
+  <meta name="twitter:image:alt" content="Nix the Raccoon — SanitAI mascot scanning local AI chat histories for leaked secrets" />
 
   <meta name="robots" content="index, follow" />
 
@@ -51,15 +49,15 @@
     "applicationCategory": "DeveloperApplication",
     "applicationSubCategory": "SecurityApplication",
     "operatingSystem": "macOS, Linux",
-    "softwareVersion": "0.1.0",
+    "softwareVersion": "0.5.1",
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-    "description": "CLI tool that scans local LLM conversation history files for leaked API keys, database credentials, and PII. Runs entirely locally with no telemetry.",
-    "url": "https://sanitai.dev/",
+    "description": "Offline, OS-sandboxed CLI and TUI that scans local AI conversation histories, MCP configs, and web exports across Claude Code, Cursor, Copilot Chat, Codex CLI, Gemini CLI, Antigravity, ChatGPT, OpenCode, Cline/Roo/Kilo Code, and Aider for leaked API keys, passwords, certificates, credit cards, and password-manager vault secrets.",
+    "url": "https://sanitai.pixelabs.net/",
     "downloadUrl": "https://github.com/thepixelabs/sanitai/releases",
-    "installUrl": "https://sanitai.dev/#install",
+    "installUrl": "https://sanitai.pixelabs.net/#install",
     "codeRepository": "https://github.com/thepixelabs/sanitai",
     "license": "https://opensource.org/licenses/MIT",
-    "author": { "@type": "Organization", "name": "Pixelabs", "url": "https://sanitai.dev/" }
+    "author": { "@type": "Organization", "name": "Pixelabs", "url": "https://pixelabs.net/" }
   }
   </script>
 
@@ -72,34 +70,36 @@
       {
         "@type": "Question",
         "name": "Does SanitAI send my conversations to any server?",
-        "acceptedAnswer": { "@type": "Answer", "text": "No. SanitAI runs entirely on your local machine. Your conversation exports never leave your filesystem. There is no telemetry, no analytics, no network calls of any kind at runtime. Verify with strace or fs_usage." }
+        "acceptedAnswer": { "@type": "Answer", "text": "No. SanitAI is 100% offline, stateless, collects zero telemetry, and locks itself inside a read-only OS sandbox (macOS Seatbelt denying IP networking and user-directory writes, or Linux seccomp-bpf) before reading untrusted input. Scan results live strictly in RAM and vanish on exit — no history database or pointer index to your secrets is ever written to disk. Verify with sanitai verify, strace, or fs_usage." }
+      },
+      {
+        "@type": "Question",
+        "name": "Which AI tools and conversation sources are supported?",
+        "acceptedAnswer": { "@type": "Answer", "text": "SanitAI auto-discovers Claude Code, Cursor SQLite databases, VS Code Copilot Chat (Code, Insiders, VSCodium), Codex CLI, Gemini CLI, Antigravity, Google Takeout Gemini activity, Claude Desktop and MCP configs, OpenCode, and Cline/Roo/Kilo Code. It also parses ChatGPT and Claude Web .json/.zip exports, Aider history files, SANITAI_EXTRA_PATHS globs, and piped stdin (--stdin or -)." }
       },
       {
         "@type": "Question",
         "name": "What types of secrets can SanitAI detect?",
-        "acceptedAnswer": { "@type": "Answer", "text": "SanitAI detects API keys for AWS, GCP, Azure, Stripe, Twilio, OpenAI, Anthropic, and GitHub; database connection strings (PostgreSQL, MySQL, MongoDB); PEM private keys and SSH keys; bearer tokens; and PII including email addresses and phone numbers. Custom YAML rules are supported." }
+        "acceptedAnswer": { "@type": "Answer", "text": "SanitAI ships with 139 built-in detectors covering cloud, AI, and SaaS tokens (AWS, GCP, Azure, OpenAI, Anthropic, Groq, xAI, GitHub, GitLab, Stripe, Slack, and 50+ more), passwords and HTTP/CLI auth, database URLs, PEM private keys, certificates and WireGuard/Age keys, Luhn-validated credit cards and SWIFT mod-97 IBANs, 1Password secrets, plus zero-disk or one-way HMAC vault matching against 1Password, LastPass, Bitwarden, Apple Passwords, KeePassXC, and Proton Pass. Custom TOML and YAML rules are also supported." }
       },
       {
         "@type": "Question",
-        "name": "Which LLM conversation sources are supported?",
-        "acceptedAnswer": { "@type": "Answer", "text": "SanitAI auto-discovers Claude Code session files (~/.claude/projects/**/*.jsonl), Claude Desktop conversation JSON files, and Cursor workspace SQLite databases. You can also point it at any file or directory, or pipe content via stdin. No export or download required." }
+        "name": "Does SanitAI scan my regular source code or project files?",
+        "acceptedAnswer": { "@type": "Answer", "text": "No. SanitAI strictly targets AI conversation histories, export archives, and AI tool MCP configs/logs. Regular source files, .env files, and binaries are skipped automatically so scans stay fast and focused on forgotten AI logs. To scan arbitrary text, pipe it via sanitai scan --stdin." }
       },
       {
         "@type": "Question",
-        "name": "Can I run SanitAI in a CI/CD pipeline?",
-        "acceptedAnswer": { "@type": "Answer", "text": "Yes. SanitAI exits with code 1 when findings are present, making it compatible with any CI/CD system. Use --format json for machine-readable output and --exit-zero for non-blocking canary scans." }
+        "name": "Can I run SanitAI in a CI/CD pipeline or filter recent chats?",
+        "acceptedAnswer": { "@type": "Answer", "text": "Yes. SanitAI exits with code 1 when reportable findings are present. Use --format json or --format sarif (SARIF 2.1.0) for machine-readable output, --exit-zero for non-blocking canary scans, --since 7d to scan recent conversations only, and --source to target specific AI providers." }
       },
       {
         "@type": "Question",
         "name": "How do I suppress false positives?",
-        "acceptedAnswer": { "@type": "Answer", "text": "Disable specific detectors in ~/.config/sanitai/config.toml using disable_detectors = ['email_address']. Custom rules support context_keywords to narrow pattern matching and reduce false positives for your environment." }
+        "acceptedAnswer": { "@type": "Answer", "text": "SanitAI automatically classifies and hides vendor test values, documentation quotes, and educational snippets by default (override with --show-all). You can also disable specific detectors under [policy] in ~/.config/sanitai/config.toml, skip paths with ignore_patterns or --ignore, suppress individual fingerprints in sanitai tui (saved in suppressions.json), or narrow custom TOML/YAML rules with context_keywords and min_entropy." }
       }
     ]
   }
   </script>
-
-  <!-- Plausible Analytics -->
-  <script defer data-domain="sanitai.dev" src="https://plausible.io/js/script.tagged-events.js"></script>
 
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -109,39 +109,36 @@
   <style>
     /* ============================================================
        DESIGN TOKENS
-       Every component reads from this layer. No hex / px literals
-       below this block except inside the token definitions.
        Dark is the primary theme; light is a tinted "paper terminal".
     ============================================================ */
     :root {
       color-scheme: dark;
 
-      /* Surfaces (darkest → most elevated) */
-      --bg-0:        #0D0E14;   /* page */
-      --bg-1:        #12141B;   /* alternate section band */
-      --bg-2:        #181A23;   /* card */
-      --bg-3:        #1F2230;   /* inset: inputs, code chips */
-      --nav-bg:      rgba(13, 14, 20, 0.78);
+      /* Surfaces (darkest -> most elevated) */
+      --bg-0:        #0D0E14;
+      --bg-1:        #12141B;
+      --bg-2:        #181A23;
+      --bg-3:        #1F2230;
+      --nav-bg:      rgba(13, 14, 20, 0.80);
 
       /* Ink */
-      --text-1:      #EEF0F6;   /* 16.9:1 on bg-0 */
-      --text-2:      #C4C8D4;   /* 11.5:1 */
-      --text-3:      #8C92A6;   /*  6.2:1 on bg-0, 5.6:1 on bg-2 */
+      --text-1:      #EEF0F6;
+      --text-2:      #C4C8D4;
+      --text-3:      #8C92A6;
 
-      /* Brand — fill vs. text variants are separate on purpose: the
-         fill hue is the brand, the text hue is the one that passes AA. */
-      --accent:      #BE48E0;   /* decoration, borders, fills */
-      --accent-text: #CF62F0;   /* 6.1:1 on bg-0, 5.5:1 on bg-2 */
-      --accent-fill: #A83AD0;   /* button fill: white text 5.0:1 */
+      /* Brand */
+      --accent:            #BE48E0;
+      --accent-text:       #CF62F0;
+      --accent-fill:       #A83AD0;
       --accent-fill-hover: #B84CE0;
-      --on-accent:   #FFFFFF;   /* text on accent-fill: 5.0:1 dark / 8.1:1 light */
-      --pink:        #FF1493;
-      --pink-text:   #FF4DAA;   /* 6.3:1 */
-      --acid:        #39FF14;
-      --acid-text:   #39FF14;   /* 14.2:1 */
-      --warn-text:   #E0C020;
+      --on-accent:         #FFFFFF;
+      --pink:              #FF1493;
+      --pink-text:         #FF4DAA;
+      --acid:              #39FF14;
+      --acid-text:         #39FF14;
+      --warn-text:         #E0C020;
 
-      /* Tints (fills behind accent text) */
+      /* Tints */
       --tint-accent: rgba(190, 72, 224, 0.12);
       --tint-acid:   rgba(57, 255, 20, 0.08);
       --tint-pink:   rgba(255, 20, 147, 0.10);
@@ -156,29 +153,32 @@
       --ring:        #39FF14;
 
       /* Terminal is always dark — it is a screen, not a surface */
-      --term-bg:     #0A0B10;
-      --term-bar:    #12141B;
-      --term-fg:     #EEF0F6;
-      --term-meta:   #8C92A6;
-      --term-dim:    #7B819A;
-      --term-acid:   #39FF14;
-      --term-pink:   #FF4DAA;
-      --term-accent: #CF62F0;
-      --term-low:    #E0C020;
-      --term-line:   rgba(238, 240, 246, 0.08);
+      --term-bg:        #0A0B10;
+      --term-bar:       #12141B;
+      --term-subbar:    #0F1118;
+      --term-fg:        #EEF0F6;
+      --term-meta:      #9399AE;
+      --term-dim:       #8288A0;
+      --term-acid:      #39FF14;
+      --term-pink:      #FF4DAA;
+      --term-accent:    #CF62F0;
+      --term-low:       #E0C020;
+      --term-cyan:      #5CE1E6;
+      --term-line:      rgba(238, 240, 246, 0.08);
+      --term-row-hi:    rgba(190, 72, 224, 0.16);
       --term-dot-red:   #FF5F57;
       --term-dot-amber: #FEBC2E;
       --term-dot-green: #28C840;
 
       /* Shadows */
-      --shadow-card:  0 1px 0 rgba(255,255,255,0.03) inset, 0 8px 28px rgba(0, 0, 0, 0.35);
-      --shadow-pop:   0 12px 40px rgba(0, 0, 0, 0.55);
-      --shadow-btn:   0 0 0 1px rgba(190, 72, 224, 0.35), 0 4px 18px rgba(190, 72, 224, 0.35);
+      --shadow-card:   0 1px 0 rgba(255,255,255,0.03) inset, 0 8px 28px rgba(0, 0, 0, 0.35);
+      --shadow-pop:    0 12px 40px rgba(0, 0, 0, 0.55);
+      --shadow-btn:    0 0 0 1px rgba(190, 72, 224, 0.35), 0 4px 18px rgba(190, 72, 224, 0.35);
       --shadow-mascot: drop-shadow(0 14px 32px rgba(0, 0, 0, 0.55));
       --ground-shadow: rgba(0, 0, 0, 0.55);
       --aurora-opacity: 0.13;
 
-      /* Spacing scale (4px base) */
+      /* Spacing scale */
       --space-1: 0.25rem;
       --space-2: 0.5rem;
       --space-3: 0.75rem;
@@ -187,16 +187,16 @@
       --space-6: 2rem;
       --space-7: 3rem;
       --space-8: 4rem;
-      --section-pad: clamp(3.5rem, 8vw, 6rem);
+      --section-pad: clamp(3.5rem, 7.5vw, 5.75rem);
       --grid-gap: clamp(1rem, 2.5vw, 1.5rem);
-      --container: 1080px;
-      --container-wide: 1160px;
+      --container: 1100px;
+      --container-wide: 1180px;
       --gutter: clamp(1rem, 4vw, 1.5rem);
 
       /* Radius */
-      --radius-sm: 6px;
-      --radius:    12px;
-      --radius-lg: 16px;
+      --radius-sm:   6px;
+      --radius:      12px;
+      --radius-lg:   16px;
       --radius-pill: 999px;
 
       /* Type */
@@ -208,42 +208,42 @@
       --fs-mono:      0.84rem;
       --fs-body-sm:   0.9375rem;
       --fs-body:      1.0625rem;
-      --fs-lead:      clamp(1.0625rem, 1.6vw, 1.15rem);
-      --fs-h2:        clamp(1.6rem, 3vw, 2.25rem);
-      --fs-h1:        clamp(1.35rem, 2.6vw, 1.75rem);
+      --fs-lead:      clamp(1.05rem, 1.5vw, 1.15rem);
+      --fs-h2:        clamp(1.55rem, 3vw, 2.2rem);
+      --fs-h1:        clamp(1.3rem, 2.5vw, 1.72rem);
       --lh-tight:     1.25;
       --lh-display:   1.5;
       --lh-body:      1.7;
 
-      /* Motion contract: durations only; choreography lives with vesper */
-      --dur-fast:  150ms;
-      --dur-base:  250ms;
-      --dur-slow:  600ms;
-      --ease-out:  cubic-bezier(0.22, 1, 0.36, 1);
+      /* Motion */
+      --dur-fast: 150ms;
+      --dur-base: 250ms;
+      --dur-slow: 600ms;
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     [data-theme="light"] {
       color-scheme: light;
 
-      --bg-0:        #F1EDF5;   /* lavender-tinted paper, never #FFFFFF */
-      --bg-1:        #E8E3EF;
-      --bg-2:        #F8F6FA;
-      --bg-3:        #E2DCEA;
-      --nav-bg:      rgba(241, 237, 245, 0.84);
+      --bg-0:   #F1EDF5;
+      --bg-1:   #E8E3EF;
+      --bg-2:   #F8F6FA;
+      --bg-3:   #E2DCEA;
+      --nav-bg: rgba(241, 237, 245, 0.86);
 
-      --text-1:      #1C1A2E;   /* 14.7:1 on bg-0 */
-      --text-2:      #403C58;   /*  9.1:1 */
-      --text-3:      #5F5B78;   /*  5.6:1 on bg-0, 5.1:1 on bg-1 */
+      --text-1: #1C1A2E;
+      --text-2: #403C58;
+      --text-3: #5F5B78;
 
-      --accent:      #8A1FB8;   /* 6.1:1 on bg-0 */
-      --accent-text: #8A1FB8;
-      --accent-fill: #7A1FA8;   /* white text 8.1:1 */
+      --accent:            #8A1FB8;
+      --accent-text:       #8A1FB8;
+      --accent-fill:       #7A1FA8;
       --accent-fill-hover: #6A1594;
-      --pink:        #B8106A;   /* 5.5:1 */
-      --pink-text:   #B8106A;
-      --acid:        #1B7A2E;
-      --acid-text:   #166B29;   /* 5.7:1 on bg-0, 5.3:1 on bg-1 */
-      --warn-text:   #7A5A00;
+      --pink:              #B8106A;
+      --pink-text:         #B8106A;
+      --acid:              #1B7A2E;
+      --acid-text:         #166B29;
+      --warn-text:         #7A5A00;
 
       --tint-accent: rgba(138, 31, 184, 0.10);
       --tint-acid:   rgba(22, 107, 41, 0.10);
@@ -259,12 +259,13 @@
 
       --term-bg:     #16142A;
       --term-bar:    #201D38;
+      --term-subbar: #1B1830;
       --term-meta:   #A9AEC4;
       --term-dim:    #9A9FB8;
 
-      --shadow-card:  0 1px 0 rgba(255,255,255,0.6) inset, 0 6px 22px rgba(60, 30, 90, 0.10);
-      --shadow-pop:   0 12px 36px rgba(60, 30, 90, 0.22);
-      --shadow-btn:   0 0 0 1px rgba(122, 31, 168, 0.25), 0 4px 16px rgba(122, 31, 168, 0.28);
+      --shadow-card:   0 1px 0 rgba(255,255,255,0.6) inset, 0 6px 22px rgba(60, 30, 90, 0.10);
+      --shadow-pop:    0 12px 36px rgba(60, 30, 90, 0.22);
+      --shadow-btn:    0 0 0 1px rgba(122, 31, 168, 0.25), 0 4px 16px rgba(122, 31, 168, 0.28);
       --shadow-mascot: drop-shadow(0 12px 28px rgba(50, 20, 80, 0.30));
       --ground-shadow: rgba(50, 20, 80, 0.32);
       --aurora-opacity: 0.09;
@@ -303,8 +304,6 @@
       overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
     }
 
-    /* Reduced motion: zero every duration through the token layer, then
-       hard-stop any animation that slipped past. */
     @media (prefers-reduced-motion: reduce) {
       :root { --dur-fast: 0ms; --dur-base: 0ms; --dur-slow: 0ms; }
       html { scroll-behavior: auto; }
@@ -316,7 +315,7 @@
     }
 
     /* ============================================================
-       ACCESSIBILITY: SKIP LINK
+       SKIP LINK & LAYOUT
     ============================================================ */
     .skip-link {
       position: absolute; top: -100%; left: var(--space-4);
@@ -327,9 +326,6 @@
     }
     .skip-link:focus { top: var(--space-4); }
 
-    /* ============================================================
-       LAYOUT
-    ============================================================ */
     .container {
       width: 100%;
       max-width: var(--container);
@@ -337,10 +333,10 @@
       padding-inline: var(--gutter);
     }
     .container--wide { max-width: var(--container-wide); }
-    .container--narrow { max-width: 900px; }
+    .container--narrow { max-width: 920px; }
 
     /* ============================================================
-       AURORA BACKGROUND (only visible through open sections)
+       AURORA BACKGROUND
     ============================================================ */
     .aurora { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
     .aurora-orb { position: absolute; border-radius: 50%; filter: blur(80px); opacity: var(--aurora-opacity); }
@@ -358,7 +354,7 @@
     }
 
     /* ============================================================
-       TYPE TREATMENTS
+       TYPE & CARDS & BUTTONS
     ============================================================ */
     .glitch-text { filter: drop-shadow(-2px 0 0 var(--pink)) drop-shadow(2px 0 0 var(--acid)); }
     .accent { color: var(--accent-text); }
@@ -373,14 +369,6 @@
       overflow-wrap: anywhere;
     }
 
-    /* ============================================================
-       CARD
-       Base card = surface + 1px line. The animated gradient border is a
-       modifier reserved for the primary CTA (install blocks) and the Nix
-       speech bubble. It is drawn with a two-layer background — padding-box
-       surface over a border-box gradient — so it never needs a pseudo
-       element and never fights a stacking context.
-    ============================================================ */
     .card {
       position: relative;
       background: var(--bg-2);
@@ -402,10 +390,6 @@
       @keyframes border-shift { to { background-position: 0 0, 300% 0; } }
     }
 
-    /* ============================================================
-       BUTTONS
-       States: default · hover · focus-visible · active · disabled
-    ============================================================ */
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 0.4em;
       font-family: var(--font-mono); font-size: var(--fs-mono); font-weight: 500;
@@ -421,14 +405,6 @@
     }
     .btn:hover { background: var(--accent-fill-hover); transform: translateY(-1px); }
     .btn:active { transform: translateY(0); }
-    .btn[aria-disabled="true"], .btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
-    .btn--ghost {
-      background: transparent;
-      color: var(--accent-text);
-      box-shadow: none;
-      border: 1px solid var(--line-strong);
-    }
-    .btn--ghost:hover { background: var(--tint-accent); }
     .btn--sm { font-size: var(--fs-mono-sm); padding: 0.45rem 0.95rem; min-height: 38px; }
 
     /* ============================================================
@@ -463,11 +439,10 @@
       padding: 0.35rem 0;
       border-bottom: 2px solid transparent;
       transition: color var(--dur-fast), border-color var(--dur-fast);
+      white-space: nowrap;
     }
     .nav__link:hover { color: var(--text-1); border-bottom-color: var(--acid); }
 
-    /* Theme switch — segmented, labelled, both options always visible.
-       States per option: pressed · unpressed · hover · focus-visible */
     .theme-switch {
       display: inline-flex; align-items: center;
       padding: 3px;
@@ -498,29 +473,16 @@
        HERO
     ============================================================ */
     .hero {
-      padding-block: clamp(3rem, 7vw, 5.5rem) clamp(3rem, 7vw, 5rem);
+      padding-block: clamp(2.75rem, 6.5vw, 5rem) clamp(3rem, 6.5vw, 4.75rem);
       position: relative;
     }
     .hero__grid {
       display: grid;
-      /* minmax(0, …) so a long unbreakable install URL can't widen the column past the viewport */
-      grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
+      grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr);
       gap: clamp(2rem, 5vw, 4rem);
       align-items: end;
     }
     .hero__left { min-width: 0; }
-    .hero__status {
-      font-family: var(--font-mono);
-      font-size: 0.8rem;
-      line-height: 1.5;
-      color: var(--text-2);
-      border: 1px solid currentColor;
-      border-radius: 8px;
-      padding: 10px 14px;
-      margin-bottom: var(--space-5);
-      max-width: 34rem;
-    }
-    .hero__status strong { letter-spacing: 0.1em; text-transform: uppercase; }
 
     .hero__eyebrow {
       font-family: var(--font-mono);
@@ -541,18 +503,70 @@
       font-size: var(--fs-h1);
       line-height: var(--lh-display);
       color: var(--text-1);
-      margin-bottom: var(--space-5);
+      margin-bottom: var(--space-4);
       text-wrap: balance;
     }
     .hero__sub {
       font-family: var(--font-ui);
       font-size: var(--fs-lead);
       color: var(--text-2);
-      max-width: 56ch;
-      margin-bottom: var(--space-5);
+      max-width: 58ch;
+      margin-bottom: var(--space-4);
       line-height: var(--lh-body);
     }
-    .trust-strip { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-6); }
+
+    /* Multi-tool badge strip right in the hero */
+    .hero-tools {
+      margin-bottom: var(--space-5);
+    }
+    .hero-tools__label {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--text-3);
+      margin-bottom: 0.45rem;
+    }
+    .hero-tools__list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      align-items: center;
+    }
+    .tool-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--text-1);
+      background: var(--bg-2);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      padding: 0.25rem 0.6rem;
+      white-space: nowrap;
+    }
+    .tool-chip::before {
+      content: '';
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent-text);
+      flex-shrink: 0;
+    }
+    .tool-chip--more {
+      color: var(--accent-text);
+      border-color: var(--line-strong);
+      background: var(--tint-accent);
+      transition: background var(--dur-fast), border-color var(--dur-fast);
+    }
+    .tool-chip--more::before { display: none; }
+    .tool-chip--more:hover {
+      background: var(--bg-3);
+      border-color: var(--accent);
+    }
+
+    .trust-strip { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-5); }
     .trust-pill {
       font-family: var(--font-mono);
       font-size: var(--fs-eyebrow);
@@ -560,11 +574,11 @@
       border: 1px solid var(--acid-text);
       background: var(--tint-acid);
       border-radius: var(--radius-pill);
-      padding: 0.3rem 0.75rem;
+      padding: 0.28rem 0.72rem;
       white-space: nowrap;
     }
 
-    /* Install block — the primary CTA. Reused in the hero and #install. */
+    /* Install block */
     .install-block {
       border-radius: var(--radius-lg);
       overflow: hidden;
@@ -587,7 +601,6 @@
     .install-code .comment { color: var(--text-3); }
     .install-code .cmd { color: var(--acid-text); overflow-wrap: anywhere; }
 
-    /* Copy button — states: idle · hover · focus-visible · busy · success · error */
     .copy-btn {
       font-family: var(--font-mono);
       font-size: 0.7rem;
@@ -624,8 +637,7 @@
     }
     .hero__gh-link:hover { opacity: 0.8; text-decoration: underline; text-underline-offset: 3px; }
 
-    /* Nix on stage: glow behind, soft ground shadow beneath, so the
-       mascot stands next to the install block instead of floating in space. */
+    /* Nix stage */
     .nix-hero { display: flex; align-items: end; justify-content: center; min-width: 0; }
     .nix-stage { position: relative; isolation: isolate; display: grid; justify-items: center; width: 100%; max-width: 380px; }
     .nix-stage::before {
@@ -638,12 +650,10 @@
       pointer-events: none;
     }
     .nix-stage picture, .nix-stage img { position: relative; z-index: 1; }
-    .nix-hero img { width: 100%; max-width: 360px; filter: var(--shadow-mascot); }
+    .nix-hero img { width: 100%; max-width: 350px; filter: var(--shadow-mascot); }
     .nix-ground {
       position: relative; z-index: 0;
       width: 78%;
-      /* the renders carry ~6.5% transparent padding below the feet;
-         pull the ground up so Nix stands on it (percent of stage width) */
       margin-top: -8%;
       display: grid; justify-items: center;
     }
@@ -656,14 +666,11 @@
 
     /* ============================================================
        SECTION RHYTHM
-       One system, applied everywhere: every section after the hero
-       opens with a 1px rule; bands alternate open (page bg + aurora)
-       and contained (bg-1). Headers share one block: eyebrow / h2 / lead.
     ============================================================ */
     .section { padding-block: var(--section-pad); border-top: 1px solid var(--line); }
     .section--alt { background: var(--bg-1); }
 
-    .section__head { max-width: 68ch; margin-bottom: var(--space-7); }
+    .section__head { max-width: 70ch; margin-bottom: var(--space-6); }
     .section__head--tight { margin-bottom: var(--space-5); }
     .section__eyebrow {
       font-family: var(--font-mono);
@@ -679,7 +686,7 @@
       font-weight: 700;
       line-height: var(--lh-tight);
       color: var(--text-1);
-      margin-bottom: var(--space-4);
+      margin-bottom: var(--space-3);
       text-wrap: balance;
     }
     .section__lead {
@@ -687,54 +694,101 @@
       font-size: var(--fs-body);
       color: var(--text-2);
       line-height: var(--lh-body);
-      max-width: 64ch;
+      max-width: 66ch;
     }
 
     /* ============================================================
-       DEMO TERMINAL
+       DEMO TERMINAL + ACCESSIBLE TABS
     ============================================================ */
-    .demo__frame { max-width: 820px; }
+    .demo__frame { max-width: 960px; min-width: 0; }
     .terminal {
       border-radius: var(--radius-lg);
       overflow: hidden;
       border: 1px solid var(--line-strong);
       box-shadow: var(--shadow-pop), -6px 0 24px var(--tint-pink), 6px 0 24px var(--tint-acid);
       background: var(--term-bg);
+      max-width: 100%;
     }
     .terminal__bar {
-      display: flex; align-items: center; gap: var(--space-2);
-      padding: 0.7rem 1rem;
+      display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+      padding: 0.65rem 1rem;
       background: var(--term-bar);
       border-bottom: 1px solid var(--term-line);
     }
+    .terminal__chrome { display: flex; align-items: center; gap: var(--space-2); }
     .terminal__dot { width: 12px; height: 12px; border-radius: 50%; }
     .terminal__dot--red   { background: var(--term-dot-red); }
     .terminal__dot--amber { background: var(--term-dot-amber); }
     .terminal__dot--green { background: var(--term-dot-green); }
     .terminal__label { font-family: var(--font-mono); font-size: 0.72rem; color: var(--term-meta); margin-left: var(--space-1); }
-    .terminal__body {
-      padding: var(--space-5) var(--space-5) var(--space-6);
+
+    /* Single-row horizontally scrollable tablist (WCAG 1.4.1 border underline, no wrapping) */
+    .terminal__tabs {
+      display: flex;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      scroll-snap-type: inline proximity;
+      background: var(--term-subbar);
+      border-bottom: 1px solid var(--term-line);
+      padding-inline: 0.5rem;
+      gap: 0.25rem;
+    }
+    .terminal__tabs::-webkit-scrollbar { display: none; }
+    .terminal__tab {
+      position: relative;
+      flex: none;
+      scroll-snap-align: start;
       font-family: var(--font-mono);
-      font-size: clamp(0.72rem, 1.4vw, 0.825rem);
-      line-height: 1.85;
+      font-size: 0.76rem;
+      color: var(--term-meta);
+      padding: 0.72rem 0.95rem;
+      min-height: 44px;
+      white-space: nowrap;
+      transition: color var(--dur-fast), background var(--dur-fast);
+    }
+    .terminal__tab:hover { color: var(--term-fg); background: rgba(255, 255, 255, 0.03); }
+    .terminal__tab[aria-selected="true"] {
+      color: var(--term-acid);
+    }
+    .terminal__tab[aria-selected="true"]::after {
+      content: '';
+      position: absolute;
+      inset: auto 0.5rem 0;
+      border-block-end: 2px solid var(--term-acid);
+    }
+    .terminal__tab:focus-visible { outline-offset: -3px; }
+
+    /* Tabpanels: no padding/border/bg on the panel element itself so hidden="until-found" collapses cleanly */
+    .terminal__panels { display: grid; grid-template-columns: minmax(0, 1fr); }
+    .terminal__panel { grid-area: 1 / 1; min-width: 0; max-width: 100%; overflow: hidden; }
+    .terminal__body {
+      padding: var(--space-5) var(--space-5) var(--space-5);
+      font-family: var(--font-mono);
+      font-size: clamp(0.71rem, 1.35vw, 0.81rem);
+      line-height: 1.78;
       color: var(--term-fg);
       overflow-x: auto;
+      max-width: 100%;
       -webkit-overflow-scrolling: touch;
+      white-space: pre;
     }
-    /* Divider dashes are the only thing that can blow out the terminal width
-       on narrow viewports — clip them to the line instead of wrapping or scrolling */
-    .t-divider { display: inline-block; max-width: 100%; overflow: hidden; white-space: nowrap; vertical-align: bottom; color: var(--term-meta); opacity: 0.4; }
     .t-prompt { color: var(--term-acid); }
-    .t-cmd    { color: var(--term-fg); }
+    .t-cmd    { color: var(--term-fg); font-weight: 500; }
     .t-meta   { color: var(--term-meta); }
-    .t-high   { color: var(--term-pink); font-weight: 500; }
-    .t-med    { color: var(--term-accent); }
-    .t-low    { color: var(--term-low); }
-    .t-label  { color: var(--term-fg); }
+    .t-high   { color: var(--term-pink); font-weight: 600; }
+    .t-med    { color: var(--term-accent); font-weight: 600; }
+    .t-low    { color: var(--term-low); font-weight: 600; }
+    .t-acid   { color: var(--term-acid); }
+    .t-cyan   { color: var(--term-cyan); }
+    .t-accent { color: var(--term-accent); }
     .t-dim    { color: var(--term-dim); }
-    .t-blank  { display: block; height: 0.5rem; }
+    .t-row-hi {
+      background: var(--term-row-hi);
+      border-radius: 2px;
+    }
 
-    .detect-grid { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-6); }
+    .detect-grid { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-5); }
     .detect-pill {
       font-family: var(--font-mono);
       font-size: 0.72rem;
@@ -742,7 +796,80 @@
       background: var(--bg-2);
       border: 1px solid var(--line);
       border-radius: var(--radius-sm);
-      padding: 0.35rem 0.8rem;
+      padding: 0.35rem 0.75rem;
+    }
+
+    /* ============================================================
+       SUPPORTED AI TOOLS (FULL-WIDTH SHOWCASE)
+    ============================================================ */
+    .sources-group + .sources-group { margin-top: var(--space-6); }
+    .sources-group__head {
+      display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3);
+      flex-wrap: wrap;
+      margin-bottom: var(--space-4);
+    }
+    .sources-group__title {
+      font-family: var(--font-mono);
+      font-size: var(--fs-mono);
+      font-weight: 600;
+      color: var(--text-1);
+      letter-spacing: 0.03em;
+    }
+    .sources-group__hint {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--text-3);
+    }
+
+    .sources-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--space-4);
+    }
+    .sources-grid--exports {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .source-card .card-inner {
+      padding: 1.15rem 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+    }
+    .source-card__top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-2);
+      flex-wrap: wrap;
+    }
+    .source-card__name {
+      font-family: var(--font-mono);
+      font-size: var(--fs-mono);
+      font-weight: 600;
+      color: var(--text-1);
+    }
+    .source-card__badge {
+      font-family: var(--font-mono);
+      font-size: 0.64rem;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--acid-text);
+      background: var(--tint-acid);
+      border: 1px solid var(--acid-text);
+      border-radius: var(--radius-pill);
+      padding: 0.12rem 0.55rem;
+      white-space: nowrap;
+    }
+    .source-card__badge--export {
+      color: var(--accent-text);
+      background: var(--tint-accent);
+      border-color: var(--accent-text);
+    }
+    .source-card__paths {
+      font-family: var(--font-ui);
+      font-size: 0.9rem;
+      color: var(--text-2);
+      line-height: 1.55;
     }
 
     /* ============================================================
@@ -757,13 +884,10 @@
     .incidents-nix { flex-shrink: 0; display: flex; flex-direction: column; align-items: center; }
     .nix-stories-img { display: block; width: 240px; height: auto; filter: var(--shadow-mascot); }
 
-    /* Speech bubble. Drawn with the same two-layer background as .card--glow:
-       the surface is painted in the padding box, the gradient in the border
-       box, so nothing sits above the text and no z-index tricks are needed. */
     .nix-bubble-wrap { position: relative; display: inline-block; }
     .nix-bubble {
       position: absolute; bottom: calc(100% + 12px); left: 50%; transform: translateX(-50%);
-      width: 190px;
+      width: 205px;
       padding: 0.65rem 0.9rem;
       border: 1.5px solid transparent;
       border-radius: var(--radius);
@@ -771,7 +895,7 @@
         linear-gradient(var(--bg-2), var(--bg-2)) padding-box,
         linear-gradient(90deg, var(--accent), var(--pink), var(--acid), var(--accent)) border-box;
       background-size: 100% 100%, 300% 100%;
-      font-family: var(--font-mono); font-size: 0.75rem;
+      font-family: var(--font-mono); font-size: 0.74rem;
       color: var(--text-1); line-height: 1.4; letter-spacing: 0.02em;
       box-shadow: var(--shadow-pop);
       transition: opacity var(--dur-base) ease;
@@ -797,7 +921,7 @@
       transition: transform var(--dur-slow) var(--ease-out);
       will-change: transform;
     }
-    .carousel-slide { flex-shrink: 0; height: auto; } /* width set by JS */
+    .carousel-slide { flex-shrink: 0; height: auto; }
     .incident-card .card-inner {
       padding: var(--space-5);
       display: flex; flex-direction: column;
@@ -856,7 +980,7 @@
 
     .callout-bar {
       display: flex; align-items: center; gap: var(--space-4);
-      margin-top: var(--space-6);
+      margin-top: var(--space-5);
       padding: var(--space-4) var(--space-5);
       border: 1px solid var(--line);
       border-left: 3px solid var(--acid);
@@ -889,7 +1013,7 @@
     .features-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--grid-gap); }
     .feature-card .card-inner { padding: var(--space-5); display: flex; flex-direction: column; }
     .feature-icon {
-      font-family: var(--font-mono); font-size: 1.1rem; font-weight: 600;
+      font-family: var(--font-mono); font-size: 1.05rem; font-weight: 600;
       width: 2.25rem; height: 2.25rem; border-radius: var(--radius-sm);
       display: grid; place-items: center;
       color: var(--acid-text); background: var(--tint-acid); border: 1px solid var(--acid-text);
@@ -897,56 +1021,34 @@
     }
     .feature-title { font-family: var(--font-mono); font-size: var(--fs-mono); font-weight: 600; color: var(--text-1); margin-bottom: var(--space-2); }
     .feature-body { font-family: var(--font-ui); font-size: var(--fs-body-sm); color: var(--text-2); line-height: 1.65; flex: 1; }
-    .feature-body a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
-    .soon-pill {
-      display: inline-block; align-self: flex-start; margin-top: var(--space-4);
-      font-family: var(--font-mono); font-size: 0.65rem;
-      letter-spacing: 0.06em; text-transform: uppercase;
-      background: var(--tint-accent); color: var(--accent-text);
-      border: 1px solid var(--accent-text); border-radius: var(--radius-sm);
-      padding: 0.15em 0.55em;
-    }
 
     /* ============================================================
-       SOURCES / TRUST
+       TRUST & COMPLIANCE
     ============================================================ */
-    .sources-trust { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(2rem, 5vw, 4rem); align-items: start; }
-
-    .sources__table { width: 100%; border-collapse: collapse; }
-    .sources__table th {
-      font-family: var(--font-mono); font-size: var(--fs-eyebrow); letter-spacing: 0.08em; text-transform: uppercase;
-      color: var(--text-3); text-align: left; padding: 0.5rem 0.75rem;
-      border-bottom: 1px solid var(--line-strong);
+    .trust-compliance {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: clamp(2rem, 5vw, 3.5rem);
+      align-items: start;
     }
-    .sources__table td {
-      font-family: var(--font-ui); font-size: var(--fs-body-sm);
-      color: var(--text-2); padding: 0.7rem 0.75rem;
-      border-bottom: 1px solid var(--line-soft);
-      word-break: break-word;
-      vertical-align: top;
-    }
-    .sources__table td:first-child { color: var(--text-1); font-weight: 600; }
-    .status--supported, .status--planned {
-      display: inline-block;
-      font-family: var(--font-mono); font-size: 0.7rem; white-space: nowrap;
-      border-radius: var(--radius-pill); padding: 0.15rem 0.6rem;
-    }
-    .status--supported { color: var(--acid-text); background: var(--tint-acid); border: 1px solid var(--acid-text); }
-    .status--planned { color: var(--text-3); background: var(--tint-muted); border: 1px solid var(--line); }
-
     .trust-item {
-      display: flex; align-items: baseline; gap: 0.6rem;
-      padding: 0.6rem 0;
+      display: flex; align-items: baseline; gap: 0.65rem;
+      padding: 0.65rem 0;
       border-bottom: 1px solid var(--line-soft);
       font-family: var(--font-ui); font-size: var(--fs-body-sm); color: var(--text-2);
-      line-height: 1.5;
+      line-height: 1.55;
     }
     .trust-item:last-child { border-bottom: none; }
     .trust-check { font-family: var(--font-mono); font-size: 0.82rem; color: var(--acid-text); flex-shrink: 0; }
 
+    .compliance-stack { display: flex; flex-direction: column; gap: var(--space-4); }
+    .compliance-card .card-inner { padding: var(--space-5); }
+    .compliance__standard { font-family: var(--font-mono); font-size: var(--fs-mono-sm); font-weight: 600; color: var(--accent-text); margin-bottom: var(--space-2); letter-spacing: 0.04em; }
+    .compliance__title { font-family: var(--font-ui); font-size: 1.05rem; font-weight: 700; color: var(--text-1); margin-bottom: var(--space-2); line-height: 1.35; }
+    .compliance__body { font-family: var(--font-ui); font-size: var(--fs-body-sm); color: var(--text-2); line-height: 1.65; }
+
     /* ============================================================
-       INSTALL (large) — Nix stands to the left of the install block,
-       un-mirrored, waving toward it.
+       INSTALL (large)
     ============================================================ */
     .install-with-nix {
       display: grid;
@@ -989,18 +1091,9 @@
     }
 
     /* ============================================================
-       COMPLIANCE
-    ============================================================ */
-    .compliance-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--grid-gap); }
-    .compliance-card .card-inner { padding: var(--space-5); }
-    .compliance__standard { font-family: var(--font-mono); font-size: var(--fs-mono-sm); font-weight: 600; color: var(--accent-text); margin-bottom: var(--space-2); letter-spacing: 0.04em; }
-    .compliance__title { font-family: var(--font-ui); font-size: 1.05rem; font-weight: 700; color: var(--text-1); margin-bottom: var(--space-2); line-height: 1.35; }
-    .compliance__body { font-family: var(--font-ui); font-size: var(--fs-body-sm); color: var(--text-2); line-height: 1.65; }
-
-    /* ============================================================
        FAQ
     ============================================================ */
-    .faq { max-width: 760px; border-top: 1px solid var(--line-strong); }
+    .faq { max-width: 800px; border-top: 1px solid var(--line-strong); }
     .faq-item { border-bottom: 1px solid var(--line); }
     .faq-item summary {
       font-family: var(--font-mono); font-size: var(--fs-mono);
@@ -1015,7 +1108,7 @@
       font-family: var(--font-ui); font-size: var(--fs-body-sm);
       color: var(--text-2); line-height: 1.7;
       padding: 0 0.25rem 1.2rem;
-      max-width: 64ch;
+      max-width: 68ch;
     }
 
     /* ============================================================
@@ -1039,21 +1132,18 @@
     /* ============================================================
        RESPONSIVE
     ============================================================ */
-
-    /* ── Tablet (≤ 960px) ── */
     @media (max-width: 960px) {
-      .hero__grid { grid-template-columns: minmax(0, 1fr) minmax(0, 0.6fr); gap: clamp(1rem, 3vw, 2rem); }
-      .hero__h1 { font-size: clamp(1.05rem, 2.75vw, 1.6rem); }
-      .nix-stage { max-width: 260px; }
-      .nix-hero img { max-width: 250px; }
+      .hero__grid { grid-template-columns: minmax(0, 1fr) minmax(0, 0.58fr); gap: clamp(1rem, 3vw, 2rem); }
+      .hero__h1 { font-size: clamp(1.05rem, 2.65vw, 1.55rem); }
+      .nix-stage { max-width: 250px; }
+      .nix-hero img { max-width: 240px; }
       .steps { grid-template-columns: 1fr; gap: var(--space-5); }
       .features-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .sources-trust { grid-template-columns: 1fr; gap: var(--space-7); }
-      .compliance-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .sources-grid--exports { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .trust-compliance { grid-template-columns: 1fr; gap: var(--space-6); }
       .footer__grid { grid-template-columns: 1fr; gap: var(--space-5); }
       .incidents-header { gap: var(--space-5); }
       .nix-stories-img, .nix-ground-line { width: 170px; }
-      /* Install: Nix sits beside the heading on the left; the install block spans full width below. */
       .install-with-nix {
         grid-template-columns: auto minmax(0, 1fr);
         grid-template-areas:
@@ -1072,17 +1162,19 @@
       .install-nix img { max-width: 170px; }
     }
 
-    /* ── Hero on narrow screens (≤ 700px): Nix moves beside the headline ── */
+    @media (max-width: 760px) {
+      .nav__links { gap: var(--space-4); }
+      .sources-grid, .sources-grid--exports { grid-template-columns: 1fr; }
+    }
+
     @media (max-width: 700px) {
-      /* Hero: Nix sits beside the eyebrow + headline only; sub, pills and install block
-         take the full width below. .hero__left becomes display:contents so its children
-         can be placed on the grid directly. */
       .hero__grid {
         grid-template-columns: minmax(0, 1fr) auto;
         grid-template-areas:
           "eyebrow eyebrow"
           "h1      nix"
           "sub     sub"
+          "tools   tools"
           "pills   pills"
           "install install";
         column-gap: var(--space-4); row-gap: 0;
@@ -1090,26 +1182,25 @@
       }
       .hero__left { display: contents; }
       .hero__eyebrow { grid-area: eyebrow; }
-      .hero__h1 { grid-area: h1; font-size: clamp(0.95rem, 4.5vw, 1.2rem); }
-      .hero__h1 br { display: none; } /* let the headline wrap naturally in the narrow column */
+      .hero__h1 { grid-area: h1; font-size: clamp(0.95rem, 4.4vw, 1.2rem); }
+      .hero__h1 br { display: none; }
       .hero__sub { grid-area: sub; font-size: var(--fs-body-sm); margin-bottom: var(--space-4); }
+      .hero-tools { grid-area: tools; margin-bottom: var(--space-4); }
       .trust-strip { grid-area: pills; margin-bottom: var(--space-5); gap: 0.35rem; }
       .hero__left > .install-block { grid-area: install; }
       .nix-hero { grid-area: nix; align-items: center; }
-      .nix-hero .nix-stage { width: clamp(96px, 28vw, 140px); max-width: none; }
+      .nix-hero .nix-stage { width: clamp(96px, 27vw, 138px); max-width: none; }
       .nix-hero img { width: 100%; max-width: none; }
-      .nix-hero .nix-ground { display: none; } /* too small to read at this size */
+      .nix-hero .nix-ground { display: none; }
       .nix-hero .nix-stage::before { inset: 8% 0 0; }
     }
 
-    /* ── Phones (≤ 600px) ── */
-    @media (max-width: 600px) {
+    @media (max-width: 640px) {
       .nav__links { display: none; }
       .theme-switch__label { display: none; }
       .theme-switch__btn { padding: 0.4rem 0.6rem; min-width: 36px; justify-content: center; }
-      .features-grid, .compliance-grid { grid-template-columns: 1fr; }
+      .features-grid { grid-template-columns: 1fr; }
 
-      /* Stories: Nix sits beside the heading (his height ≈ a 3-line h2); the lead spans full width below */
       .incidents-header {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
@@ -1126,9 +1217,8 @@
       .incidents-header__text > .section__lead { grid-area: lead; margin-top: var(--space-2); }
       .incidents-nix { grid-area: nix; margin-bottom: var(--space-4); }
       .nix-stories-img, .nix-ground-line { width: 112px; }
-      .nix-bubble { width: 140px; font-size: 0.66rem; padding: 0.5rem 0.65rem; left: auto; right: 0; transform: none; }
+      .nix-bubble { width: 148px; font-size: 0.66rem; padding: 0.5rem 0.65rem; left: auto; right: 0; transform: none; }
 
-      /* Install: smaller Nix in a fixed-width column, tagline wraps beneath him */
       .install-with-nix { column-gap: var(--space-4); }
       .install-nix { width: 150px; }
       .install-nix .nix-stage { max-width: 140px; }
@@ -1139,9 +1229,8 @@
       .incident-card .card-inner { min-height: 0; }
     }
 
-    /* ── Very small phones (≤ 420px) — keep the headline to ~12 chars/line beside Nix ── */
     @media (max-width: 420px) {
-      .hero__h1 { font-size: clamp(0.85rem, 4.4vw, 1.1rem); }
+      .hero__h1 { font-size: clamp(0.84rem, 4.3vw, 1.08rem); }
     }
     @media (max-width: 380px) {
       .nav__logo { font-size: 1.05rem; }
@@ -1173,7 +1262,8 @@
         </a>
         <div class="nav__right">
           <div class="nav__links">
-            <a href="#install" class="nav__link">Install</a>
+            <a href="#sources" class="nav__link">AI Tools</a>
+            <a href="#features" class="nav__link">Features</a>
             <a href="#how-it-works" class="nav__link">How it works</a>
             <a href="https://github.com/thepixelabs/sanitai" class="nav__link" target="_blank" rel="noopener noreferrer">★ GitHub</a>
           </div>
@@ -1199,20 +1289,39 @@
 ============================================================ -->
 <section class="hero" aria-labelledby="hero-heading">
   <div class="container container--wide">
-    <p class="hero__status" role="note"><strong>Unmaintained.</strong> Development has stopped. SanitAI works as-is and stays open source, but new features and issue replies are not expected. Forks welcome.</p>
     <div class="hero__grid">
-      <!-- Left: copy + install -->
+      <!-- Left: copy + supported tools + install -->
       <div class="hero__left">
-        <p class="hero__eyebrow">v0.1.0 · MIT · Unmaintained</p>
+        <p class="hero__eyebrow">v0.5.1 · MIT · Offline CLI &amp; TUI · 139 Detectors</p>
         <h1 class="hero__h1 glitch-text" id="hero-heading">
           Your AI chat history <br />is a credential store.
         </h1>
         <p class="hero__sub">
-          SanitAI scans your local LLM conversation history for leaked API keys, database credentials, and PII. Entirely on your machine. Zero network calls. No account.
+          SanitAI scans local chat logs, IDE SQLite databases, MCP configs, and web exports across every AI coding assistant on your machine — catching leaked API keys, passwords, certificates, credit cards, and password-manager vault secrets. Entirely offline. OS-sandboxed. Zero network calls.
         </p>
-        <div class="trust-strip" role="list" aria-label="Key features">
+
+        <div class="hero-tools" aria-label="Supported AI coding assistants and chat tools">
+          <p class="hero-tools__label">Auto-discovers &amp; parses across your AI stack</p>
+          <div class="hero-tools__list" role="list">
+            <span class="tool-chip" role="listitem">Cursor</span>
+            <span class="tool-chip" role="listitem">Claude Code</span>
+            <span class="tool-chip" role="listitem">Copilot Chat</span>
+            <span class="tool-chip" role="listitem">Codex CLI</span>
+            <span class="tool-chip" role="listitem">Gemini CLI</span>
+            <span class="tool-chip" role="listitem">Antigravity</span>
+            <span class="tool-chip" role="listitem">ChatGPT</span>
+            <span class="tool-chip" role="listitem">OpenCode</span>
+            <span class="tool-chip" role="listitem">Cline / Roo</span>
+            <span class="tool-chip" role="listitem">Aider</span>
+            <span class="tool-chip" role="listitem">MCP Configs</span>
+            <a href="#sources" class="tool-chip tool-chip--more">All sources ↓</a>
+          </div>
+        </div>
+
+        <div class="trust-strip" role="list" aria-label="Security guarantees">
           <span class="trust-pill" role="listitem">100% offline</span>
-          <span class="trust-pill" role="listitem">no telemetry</span>
+          <span class="trust-pill" role="listitem">OS-sandboxed</span>
+          <span class="trust-pill" role="listitem">zero telemetry</span>
           <span class="trust-pill" role="listitem">MIT licensed</span>
           <span class="trust-pill" role="listitem">signed binaries</span>
         </div>
@@ -1220,33 +1329,33 @@
         <div class="install-block card card--glow" role="region" aria-label="Installation commands">
           <div class="install-row">
             <div class="install-code">
-              <span class="comment"># Homebrew</span><br />
+              <span class="comment"># Homebrew (macOS &amp; Linux)</span><br />
               <span class="cmd">brew install thepixelabs/tap/sanitai</span>
             </div>
             <button type="button" class="copy-btn" aria-label="Copy Homebrew install command" data-copy="brew install thepixelabs/tap/sanitai">copy</button>
           </div>
           <div class="install-row">
             <div class="install-code">
-              <span class="comment"># curl</span><br />
-              <span class="cmd">curl -fsSL https://releases.sanitai.dev/install.sh | sh</span>
+              <span class="comment"># Build from source (Rust 1.87+)</span><br />
+              <span class="cmd">cargo install --git https://github.com/thepixelabs/sanitai sanitai-cli</span>
             </div>
-            <button type="button" class="copy-btn" aria-label="Copy curl install command" data-copy="curl -fsSL https://releases.sanitai.dev/install.sh | sh">copy</button>
+            <button type="button" class="copy-btn" aria-label="Copy Cargo install command" data-copy="cargo install --git https://github.com/thepixelabs/sanitai sanitai-cli">copy</button>
           </div>
           <div class="install-row">
             <div class="install-code">
-              <span class="comment"># cargo</span><br />
-              <span class="cmd">cargo install sanitai</span>
+              <span class="comment"># Launch interactive TUI (or run `sanitai scan --since 7d`)</span><br />
+              <span class="cmd">sanitai tui</span>
             </div>
-            <button type="button" class="copy-btn" aria-label="Copy cargo install command" data-copy="cargo install sanitai">copy</button>
+            <button type="button" class="copy-btn" aria-label="Copy TUI launch command" data-copy="sanitai tui">copy</button>
           </div>
           <div class="install-block__foot">
-            <span>macOS · Linux · signed with cosign</span>
+            <span>macOS &amp; Linux · <a href="https://github.com/thepixelabs/sanitai/releases" class="hero__gh-link" target="_blank" rel="noopener noreferrer">Signed GitHub Releases</a></span>
             <a href="https://github.com/thepixelabs/sanitai" class="hero__gh-link" target="_blank" rel="noopener noreferrer">View on GitHub →</a>
           </div>
         </div>
       </div>
 
-      <!-- Right: Nix, facing the headline -->
+      <!-- Right: Nix -->
       <div class="nix-hero">
         <div class="nix-stage">
           <picture>
@@ -1254,7 +1363,7 @@
             <source srcset="nix-hero.webp" type="image/webp" />
             <img
               src="nix-hero.png"
-              alt="Nix the Raccoon — SanitAI's built-in scanner, actively finding secrets in your local conversation history"
+              alt="Nix the Raccoon — SanitAI's built-in scanner, finding leaked secrets across your local AI chat histories"
               width="400"
               height="497"
               loading="eager"
@@ -1270,70 +1379,292 @@
 </section>
 
 <!-- ============================================================
-     SEE IT RUN
+     SEE IT RUN — INTERACTIVE TABBED TERMINAL DEMO
 ============================================================ -->
 <section class="section section--alt" aria-labelledby="demo-heading">
   <div class="container">
     <div class="section__head">
       <p class="section__eyebrow">See it run</p>
-      <h2 class="section__h2" id="demo-heading">One command. Every secret. Nothing sent.</h2>
-      <p class="section__lead">Meet Nix — SanitAI's built-in scanner. Auto-discovers your local Claude Code, Claude Desktop, and Cursor session files, flags every finding, touches no network.</p>
+      <h2 class="section__h2" id="demo-heading">One command. Every AI tool. Nothing leaves disk.</h2>
+      <p class="section__lead">SanitAI auto-discovers your local AI tools, deduplicates repeated leaks across editors, hides test values and doc quotes automatically, and runs inside an OS sandbox with zero network access.</p>
     </div>
 
     <div class="demo__frame">
-      <div class="terminal" role="region" aria-label="SanitAI terminal demo output">
-        <div class="terminal__bar" aria-hidden="true">
-          <div class="terminal__dot terminal__dot--red"></div>
-          <div class="terminal__dot terminal__dot--amber"></div>
-          <div class="terminal__dot terminal__dot--green"></div>
-          <span class="terminal__label">bash</span>
+      <div class="terminal" role="region" aria-label="SanitAI command examples">
+        <div class="terminal__bar">
+          <div class="terminal__chrome" aria-hidden="true">
+            <div class="terminal__dot terminal__dot--red"></div>
+            <div class="terminal__dot terminal__dot--amber"></div>
+            <div class="terminal__dot terminal__dot--green"></div>
+            <span class="terminal__label">zsh — OS-sandboxed · offline</span>
+          </div>
         </div>
-        <div class="terminal__body">
-          <span class="t-prompt">$ </span><span class="t-cmd">sanitai scan</span><br />
-          <span class="t-blank"></span>
-          <span class="t-meta">SanitAI v0.1.0 — local scan, no network</span><br />
-          <span class="t-meta">Auto-discovered: 3 files  ·  1,842 turns  ·  ~/.claude/projects/</span><br />
-          <span class="t-blank"></span>
-          <span class="t-label">FINDINGS (4)</span><br />
-          <span class="t-divider">─────────────────────────────────────────────────────────────</span><br />
-          <span class="t-high">[HIGH  ]</span><span class="t-dim"> ~/.claude/projects/myproject/session.jsonl  turn=47  aws_access_key_id  bytes=312..332</span><br />
-          <span class="t-blank"></span>
-          <span class="t-high">[HIGH  ]</span><span class="t-dim"> ~/.claude/projects/apiwork/chat.jsonl  turn=12  generic_api_key  bytes=88..110</span><br />
-          <span class="t-blank"></span>
-          <span class="t-med">[MEDIUM]</span><span class="t-dim"> ~/.claude/projects/work/session.jsonl  turn=91  email_address  bytes=201..220</span><br />
-          <span class="t-blank"></span>
-          <span class="t-low">[LOW   ]</span><span class="t-dim"> ~/.claude/projects/infra/debug.jsonl  turn=3  internal_hostname  bytes=44..60</span><br />
-          <span class="t-divider">─────────────────────────────────────────────────────────────</span><br />
-          <span class="t-meta">4 findings  ·  1,842 turns  ·  0.8s  ·  zero network calls</span><br />
-          <span class="t-blank"></span>
-          <span class="t-meta">Run `sanitai redact` to write a clean copy.</span>
+
+        <div class="terminal__tabs" role="tablist" aria-label="SanitAI CLI and TUI workflows">
+          <button type="button" class="terminal__tab" role="tab" id="tab-scan" aria-selected="true" tabindex="0">sanitai scan</button>
+          <button type="button" class="terminal__tab" role="tab" id="tab-tui" aria-selected="false" tabindex="-1">sanitai tui</button>
+          <button type="button" class="terminal__tab" role="tab" id="tab-redact" aria-selected="false" tabindex="-1">sanitai redact</button>
+          <button type="button" class="terminal__tab" role="tab" id="tab-vault" aria-selected="false" tabindex="-1">vault check</button>
+        </div>
+
+        <div class="terminal__panels">
+          <!-- Panel 1: sanitai scan (faithful to crates/sanitai-cli/src/output.rs) -->
+          <div class="terminal__panel" role="tabpanel" aria-labelledby="tab-scan" tabindex="0">
+            <div class="terminal__body"><span class="t-prompt">$ </span><span class="t-cmd">sanitai scan</span>
+<span class="t-accent">◉‿◉</span> <span class="t-cmd">SanitAI v0.5.1</span> <span class="t-meta">· 18 file(s), 2,140 turn(s) scanned</span>
+
+<span class="t-high">[HIGH  ]</span> <span class="t-cmd">AWS Access Key</span>  <span class="t-cyan">AKIA••••••••MPLE</span>  <span class="t-meta">[a1b2c3d4]</span>  <span class="t-accent">×2 in 2 files</span>
+         <span class="t-meta">why:</span> matches the provider's documented key format
+         <span class="t-meta">ctx:</span> export AWS_ACCESS_KEY_ID=[FP:a1b2c3d4]
+         <span class="t-dim">~/Library/Application Support/Cursor/User/workspaceStorage/9c4a/state.vscdb  msg 14  bytes=312..332</span>
+         <span class="t-dim">~/.claude/projects/payments/session.jsonl  L47  bytes=118..138</span>
+
+<span class="t-high">[HIGH  ]</span> <span class="t-cmd">OpenAI Project Key</span>  <span class="t-cyan">sk-pro••••••••9kQz</span>  <span class="t-meta">[8f3e12a9]</span>
+         <span class="t-meta">why:</span> matches the provider's documented key format
+         <span class="t-meta">ctx:</span> "OPENAI_API_KEY": "[FP:8f3e12a9]"
+         <span class="t-dim">~/.cursor/mcp.json  L12  bytes=88..144</span>
+
+<span class="t-high">[HIGH  ]</span> <span class="t-cmd">PostgreSQL Connection String</span>  <span class="t-cyan">postgr••••••••prod</span>  <span class="t-meta">[4c9a0e71]</span>
+         <span class="t-meta">why:</span> database connection URL with embedded credentials
+         <span class="t-meta">ctx:</span> DATABASE_URL=[FP:4c9a0e71]
+         <span class="t-dim">~/.codex/sessions/2026-12-01.jsonl  L83  bytes=510..568  via=base64</span>
+
+<span class="t-med">[MEDIUM]</span> <span class="t-cmd">Password Assignment</span>  <span class="t-cyan">hunter••••••••2026</span>  <span class="t-meta">[7d1b6f02]</span>
+         <span class="t-meta">why:</span> password assigned in config or shell snippet
+         <span class="t-meta">ctx:</span> SMTP_PASSWORD="[FP:7d1b6f02]"
+         <span class="t-dim">~/.gemini/tmp/billing/chats/session-04.json  msg 9  bytes=201..224</span>
+
+<span class="t-high">[HIGH  ]</span> <span class="t-cmd">Credit Card (Visa)</span>  <span class="t-cyan">4532••••••••0366</span>  <span class="t-meta">[2e5a9c18]</span>
+         <span class="t-meta">why:</span> Luhn-validated payment card number
+         <span class="t-meta">ctx:</span> card number for test invoice: [FP:2e5a9c18]
+         <span class="t-dim">~/Downloads/chatgpt_export.zip  msg 11  bytes=410..429</span>
+
+<span class="t-acid">5 distinct secret(s), 6 finding(s) across 18 file(s).</span>
+<span class="t-meta">sanitai: 9 finding(s) hidden: 7 test/doc/example (--show-all), 2 lower-confidence (--confidence low).</span></div>
+          </div>
+
+          <!-- Panel 2: sanitai tui -->
+          <div class="terminal__panel" role="tabpanel" aria-labelledby="tab-tui" hidden="until-found">
+            <div class="terminal__body"><span class="t-prompt">$ </span><span class="t-cmd">sanitai tui</span>
+<span class="t-accent">┌─ ◉‿◉ SanitAI v0.5.1 · 5 secrets (6 places): 4 HIGH 1 MED · 18 files ─────────────────────┐</span>
+│ <span class="t-meta">  Sev   AI Tool      Project / Chat   Secret Type             Secret / Count       Where</span> │
+│<span class="t-row-hi"> <span class="t-high">▸ HIGH</span>  <span class="t-cyan">Claude Code</span>  payments         AWS Access Key          ×2 AKIA••••••••MPLE  L47  </span> │
+│ <span class="t-high">  HIGH</span>  <span class="t-cyan">MCP Config</span>   ~/.cursor/mcp    OpenAI Project Key      sk-pro••••••••9kQz   L12   │
+│ <span class="t-high">  HIGH</span>  <span class="t-cyan">Codex CLI</span>    billing-api      PostgreSQL URL          postgr••••••••prod   L83   │
+│ <span class="t-high">  HIGH</span>  <span class="t-cyan">ChatGPT</span>      chatgpt.zip      Credit Card (Visa)      4532••••••••0366     msg 8 │
+│ <span class="t-med">  MED </span>  <span class="t-cyan">Gemini CLI</span>   billing          Password Assignment     hunter••••••••2026   msg 9 │
+<span class="t-accent">├─ Detail · Claude Code · payments ────────────────────────────────────────────────────────┤</span>
+│ AI Tool   <span class="t-cyan">Claude Code</span>   ·   Project: <span class="t-cmd">payments</span> <span class="t-meta">(~/git/payments · branch: main)</span>            │
+│ Chat      <span class="t-cmd">"debug S3 bucket permissions for prod deploy"</span> <span class="t-meta">(2026-12-05 14:22 · 7e8a9c4b)</span>    │
+│ Secret    <span class="t-cyan">AKIA••••••••MPLE</span>  <span class="t-meta">(masked — press [v] to reveal)</span>                               │
+│ Seen      ×2 in 2 chats — <span class="t-dim">Claude Code / payments (L47), Cursor / payments (msg 14)</span>       │
+<span class="t-accent">└─ [v] reveal  [a] ai  [R] redact  [f] suppress  [o] open  [i] ignore  [Enter] detail  [?] ┘</span></div>
+          </div>
+
+          <!-- Panel 3: sanitai redact -->
+          <div class="terminal__panel" role="tabpanel" aria-labelledby="tab-redact" hidden="until-found">
+            <div class="terminal__body"><span class="t-prompt">$ </span><span class="t-cmd">sanitai redact --mode mask-with-type ~/.codex/sessions/2026-12-01.jsonl</span>
+<span class="t-meta">Scanning ~/.codex/sessions/2026-12-01.jsonl inside OS sandbox...</span>
+<span class="t-acid">✓</span> Redacted 2 secret(s) → <span class="t-cmd">~/.codex/sessions/2026-12-01.jsonl.sanitized</span>
+<span class="t-meta">  Original file untouched. Pass --in-place for atomic replacement.</span>
+
+<span class="t-prompt">$ </span><span class="t-cmd">sanitai redact --mode vault-ref -o clean_export.zip ~/Downloads/chatgpt_export.zip</span>
+<span class="t-acid">✓</span> Redacted 1 secret(s) inside ZIP → <span class="t-cmd">clean_export.zip</span>  <span class="t-dim">(${VAULT:credit_card_visa_1})</span>
+
+<span class="t-meta"># Redaction modes: mask | mask-with-type | hash | partial | vault-ref</span>
+<span class="t-meta"># Format-safe for AI conversation JSONL, JSON &amp; ZIP exports — safely refuses binary SQLite</span>
+<span class="t-meta"># databases so Cursor / OpenCode IDE state is never corrupted.</span></div>
+          </div>
+
+          <!-- Panel 4: vault check -->
+          <div class="terminal__panel" role="tabpanel" aria-labelledby="tab-vault" hidden="until-found">
+            <div class="terminal__body"><span class="t-meta"># Option A — Zero-disk piped check (secrets stay in RAM only, zeroized on exit)</span>
+<span class="t-prompt">$ </span><span class="t-cmd">op item list --format json | op item get - --reveal --format json | sanitai scan --vault -</span>
+<span class="t-meta"># Also works with: `lpass export | sanitai scan --vault -` or `bw list items | sanitai scan --vault -`</span>
+
+<span class="t-meta"># Option B — Build a one-way keyed HMAC-SHA256 index (0o600, zero plaintext on disk)</span>
+<span class="t-prompt">$ </span><span class="t-cmd">sanitai vault index ~/Exports/1password-backup.1pux</span>
+<span class="t-acid">✓</span> Indexed 412 vault secret(s) → <span class="t-dim">vault.idx</span> <span class="t-meta">(keyed HMAC-SHA256, mode 0o600)</span>
+
+<span class="t-prompt">$ </span><span class="t-cmd">sanitai scan --since 30d</span>
+<span class="t-high">[HIGH  ]</span> <span class="t-cmd">Vault Index Password Match</span>  <span class="t-cyan">s3cr••••••••!9xK</span>  <span class="t-meta">[9b2d41e0]</span>
+         <span class="t-meta">why:</span> HMAC-SHA256 match against a password stored in the local one-way vault index
+       <span class="t-acid">vault:</span> <span class="t-cmd">"Prod Stripe Webhook · password"</span>
+         <span class="t-dim">~/.gemini/antigravity-cli/brain/e41a/.../transcript.jsonl  L214  bytes=88..120</span>
+
+<span class="t-meta"># Supports 1Password (.1pux / JSON / --op-items), LastPass, Bitwarden,</span>
+<span class="t-meta"># Apple Passwords, Chrome, Firefox, KeePassXC, Dashlane, Keeper CSV &amp; Proton Pass.</span></div>
+          </div>
         </div>
       </div>
     </div>
 
     <div class="detect-grid" role="list" aria-label="Supported detection categories">
-      <span class="detect-pill" role="listitem">AWS</span>
-      <span class="detect-pill" role="listitem">GCP</span>
-      <span class="detect-pill" role="listitem">Azure</span>
-      <span class="detect-pill" role="listitem">Stripe</span>
-      <span class="detect-pill" role="listitem">Twilio</span>
-      <span class="detect-pill" role="listitem">Anthropic</span>
-      <span class="detect-pill" role="listitem">OpenAI</span>
-      <span class="detect-pill" role="listitem">GitHub</span>
+      <span class="detect-pill" role="listitem">AWS / GCP / Azure</span>
+      <span class="detect-pill" role="listitem">OpenAI / Anthropic / Groq / xAI</span>
+      <span class="detect-pill" role="listitem">GitHub &amp; GitLab (19 types)</span>
+      <span class="detect-pill" role="listitem">Stripe &amp; 50+ SaaS</span>
+      <span class="detect-pill" role="listitem">Passwords &amp; HTTP / CLI Auth</span>
       <span class="detect-pill" role="listitem">Database URLs</span>
-      <span class="detect-pill" role="listitem">PEM private keys</span>
-      <span class="detect-pill" role="listitem">Bearer tokens</span>
-      <span class="detect-pill" role="listitem">Email addresses</span>
-      <span class="detect-pill" role="listitem">Phone numbers</span>
-      <span class="detect-pill" role="listitem">Custom YAML rules</span>
+      <span class="detect-pill" role="listitem">PEM Keys, Certs &amp; WireGuard</span>
+      <span class="detect-pill" role="listitem">Credit Cards (Luhn) &amp; IBAN</span>
+      <span class="detect-pill" role="listitem">Password-Manager Vaults</span>
+      <span class="detect-pill" role="listitem">Base64 / Hex / URL / Gzip / JSON Decode</span>
+      <span class="detect-pill" role="listitem">Cross-turn Reassembly</span>
+      <span class="detect-pill" role="listitem">Custom TOML / YAML Rules</span>
     </div>
   </div>
 </section>
 
 <!-- ============================================================
-     THE PATTERN — incidents carousel
+     SUPPORTED AI TOOLS (PROMOTED FULL-WIDTH SHOWCASE)
 ============================================================ -->
-<section class="section" aria-labelledby="incidents-heading">
+<section class="section" id="sources" aria-labelledby="sources-heading">
+  <div class="container">
+    <div class="section__head">
+      <p class="section__eyebrow">Multi-tool coverage</p>
+      <h2 class="section__h2" id="sources-heading">Built for every AI tool on your laptop — not just one.</h2>
+      <p class="section__lead">Whether you switch between Cursor, Claude Code, Copilot Chat, Codex CLI, Gemini, Antigravity, OpenCode, Cline, Aider, or browser chats, SanitAI finds them automatically in one pass. Filter anytime with <code class="code">--source cursor,codex,gemini</code> or <code class="code">--since 7d</code>.</p>
+    </div>
+
+    <div class="sources-group">
+      <div class="sources-group__head">
+        <h3 class="sources-group__title">Auto-Discovered Locally</h3>
+        <span class="sources-group__hint">Run <code class="code">sanitai discover</code> to list what's on your machine</span>
+      </div>
+
+      <div class="sources-grid" role="list">
+        <div class="card source-card" role="listitem">
+          <div class="card-inner">
+            <div class="source-card__top">
+              <span class="source-card__name">Cursor</span>
+              <span class="source-card__badge">Auto-discovered</span>
+            </div>
+            <p class="source-card__paths"><code class="code">workspaceStorage/**/state.vscdb</code> &amp; <code class="code">globalStorage/state.vscdb</code> (<code class="code">ItemTable</code> + <code class="code">cursorDiskKV</code> read-only SQLite)</p>
+          </div>
+        </div>
+
+        <div class="card source-card" role="listitem">
+          <div class="card-inner">
+            <div class="source-card__top">
+              <span class="source-card__name">Claude Code</span>
+              <span class="source-card__badge">Auto-discovered</span>
+            </div>
+            <p class="source-card__paths"><code class="code">~/.claude/projects/**/*.jsonl</code> (incl. subagents, thinking, tool calls &amp; results) and <code class="code">~/.claude/history.jsonl</code></p>
+          </div>
+        </div>
+
+        <div class="card source-card" role="listitem">
+          <div class="card-inner">
+            <div class="source-card__top">
+              <span class="source-card__name">VS Code Copilot Chat</span>
+              <span class="source-card__badge">Auto-discovered</span>
+            </div>
+            <p class="source-card__paths"><code class="code">chatSessions/*.{json,jsonl}</code>, <code class="code">emptyWindowChatSessions</code> &amp; Copilot Chat logs across Code, Code Insiders &amp; VSCodium</p>
+          </div>
+        </div>
+
+        <div class="card source-card" role="listitem">
+          <div class="card-inner">
+            <div class="source-card__top">
+              <span class="source-card__name">Codex CLI</span>
+              <span class="source-card__badge">Auto-discovered</span>
+            </div>
+            <p class="source-card__paths"><code class="code">~/.codex/sessions/**/*.jsonl</code> &amp; <code class="code">~/.codex/history.jsonl</code></p>
+          </div>
+        </div>
+
+        <div class="card source-card" role="listitem">
+          <div class="card-inner">
+            <div class="source-card__top">
+              <span class="source-card__name">Gemini CLI, Antigravity &amp; Takeout</span>
+              <span class="source-card__badge">Auto-discovered</span>
+            </div>
+            <p class="source-card__paths"><code class="code">~/.gemini/tmp/*/chats/session-*.json</code>, <code class="code">logs.json</code>, Antigravity <code class="code">transcript.jsonl</code> &amp; Google Takeout <code class="code">MyActivity.json</code></p>
+          </div>
+        </div>
+
+        <div class="card source-card" role="listitem">
+          <div class="card-inner">
+            <div class="source-card__top">
+              <span class="source-card__name">Claude Desktop &amp; MCP Configs</span>
+              <span class="source-card__badge">Auto-discovered</span>
+            </div>
+            <p class="source-card__paths"><code class="code">claude_desktop_config.json</code>, <code class="code">Logs/Claude/mcp*.log</code>, <code class="code">~/.claude.json</code>, <code class="code">~/.cursor/mcp.json</code> &amp; <code class="code">~/.mcp.json</code></p>
+          </div>
+        </div>
+
+        <div class="card source-card" role="listitem">
+          <div class="card-inner">
+            <div class="source-card__top">
+              <span class="source-card__name">OpenCode</span>
+              <span class="source-card__badge">Auto-discovered</span>
+            </div>
+            <p class="source-card__paths"><code class="code">~/.local/share/opencode/opencode.db</code> (read-only SQLite), <code class="code">storage/**/*.json</code> &amp; <code class="code">tool-output/*</code></p>
+          </div>
+        </div>
+
+        <div class="card source-card" role="listitem">
+          <div class="card-inner">
+            <div class="source-card__top">
+              <span class="source-card__name">Cline / Roo Code / Kilo Code</span>
+              <span class="source-card__badge">Auto-discovered</span>
+            </div>
+            <p class="source-card__paths"><code class="code">tasks/*/{api_conversation_history,ui_messages}.json</code> across VS Code, Insiders, VSCodium &amp; Cursor</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sources-group">
+      <div class="sources-group__head">
+        <h3 class="sources-group__title">Web Exports, Explicit Logs &amp; Piped Stdin</h3>
+        <span class="sources-group__hint">Pass any path directly: <code class="code">sanitai scan ~/Downloads/export.zip</code></span>
+      </div>
+
+      <div class="sources-grid sources-grid--exports" role="list">
+        <div class="card source-card" role="listitem">
+          <div class="card-inner">
+            <div class="source-card__top">
+              <span class="source-card__name">ChatGPT &amp; Claude Web</span>
+              <span class="source-card__badge source-card__badge--export">Export</span>
+            </div>
+            <p class="source-card__paths"><code class="code">conversations.json</code> &amp; <code class="code">.zip</code> exports (incl. code blocks, tool output &amp; reasoning thoughts, with zip-bomb caps)</p>
+          </div>
+        </div>
+
+        <div class="card source-card" role="listitem">
+          <div class="card-inner">
+            <div class="source-card__top">
+              <span class="source-card__name">Aider</span>
+              <span class="source-card__badge source-card__badge--export">Explicit path</span>
+            </div>
+            <p class="source-card__paths"><code class="code">.aider.chat.history.md</code>, <code class="code">.aider.input.history</code> &amp; <code class="code">.aider.llm.history</code> in any repo</p>
+          </div>
+        </div>
+
+        <div class="card source-card" role="listitem">
+          <div class="card-inner">
+            <div class="source-card__top">
+              <span class="source-card__name">Stdin &amp; Extra Globs</span>
+              <span class="source-card__badge source-card__badge--export">Flexible</span>
+            </div>
+            <p class="source-card__paths">Pipe raw text with <code class="code">sanitai scan --stdin</code> (or <code class="code">-</code>), or add custom locations via <code class="code">SANITAI_EXTRA_PATHS</code></p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="callout-bar" role="note">
+      <p><strong>AI logs only — zero repo noise.</strong> SanitAI strictly parses AI conversation histories, exports, and MCP configs. Regular source code, <code class="code">.env</code> files, and binaries are skipped automatically.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================
+     THE PATTERN — INCIDENTS CAROUSEL
+============================================================ -->
+<section class="section section--alt" aria-labelledby="incidents-heading">
   <div class="container">
     <div class="incidents-header">
       <div class="incidents-header__text">
@@ -1341,7 +1672,7 @@
           <p class="section__eyebrow">The pattern</p>
           <h2 class="section__h2" id="incidents-heading">Files no one thought of as credentials.</h2>
         </div>
-        <p class="section__lead">LLM chat exports are JSON files. They happen to contain everything you typed into the AI assistant: API keys, database strings, internal hostnames, authentication tokens, proprietary code. You do not think of them as credential stores when you create them. Attackers do not need you to.</p>
+        <p class="section__lead">AI chat logs, IDE SQLite databases, MCP configs, and exports are ordinary local files. They happen to hold everything you pasted into the assistant: API keys, passwords, database URLs, PEM keys, certificates, credit cards, and vault secrets. You do not think of them as credential stores when you create them. Attackers do not need you to.</p>
       </div>
       <div class="incidents-nix">
         <div class="nix-bubble-wrap">
@@ -1351,7 +1682,7 @@
             <source srcset="nix-stories.webp" type="image/webp" />
             <img
               src="nix-stories.png"
-              alt="Nix the Raccoon mascot — SanitAI secret scanner, dry look after finding leaked credentials in an LLM export"
+              alt="Nix the Raccoon mascot — SanitAI secret scanner, dry look after finding leaked credentials in local AI chat logs"
               width="280"
               height="348"
               loading="lazy"
@@ -1398,7 +1729,7 @@
           <div class="card-inner">
             <p class="incident__title">The LastPass Pattern</p>
             <p class="incident__date">2022</p>
-            <p class="incident__body">Attackers compromised a DevOps engineer's personal machine through a vulnerability in Plex Media Server running on his home computer. The machine was the entire attack surface. The payload was credentials stored locally — an encrypted vault whose keys were also on the same endpoint. This is the dominant modern breach chain: not a server exploit, but a local file on an endpoint that no one thought to protect. AI chat exports are the newest member of that file category.</p>
+            <p class="incident__body">Attackers compromised a DevOps engineer's personal machine through a vulnerability in Plex Media Server running on his home computer. The machine was the entire attack surface. The payload was credentials stored locally — an encrypted vault whose keys were also on the same endpoint. This is the dominant modern breach chain: not a server exploit, but a local file on an endpoint that no one thought to protect. AI chat logs are the newest member of that file category.</p>
             <span class="tag-pill">local file, full breach</span>
           </div>
         </div>
@@ -1430,7 +1761,7 @@
     </div>
 
     <div class="callout-bar" role="note">
-      <p><strong>39 million secrets leaked on GitHub in 2024 alone.</strong> AI chat exports are the new unguarded surface. — GitHub Security Blog, 2025</p>
+      <p><strong>39 million secrets leaked on GitHub in 2024 alone.</strong> Local AI chat logs and MCP configs are the new unguarded surface. — GitHub Security Blog, 2025</p>
     </div>
   </div>
 </section>
@@ -1438,28 +1769,28 @@
 <!-- ============================================================
      HOW IT WORKS
 ============================================================ -->
-<section class="section section--alt" id="how-it-works" aria-labelledby="how-heading">
+<section class="section" id="how-it-works" aria-labelledby="how-heading">
   <div class="container">
     <div class="section__head">
       <p class="section__eyebrow">Workflow</p>
-      <h2 class="section__h2" id="how-heading">Scan in under a minute.</h2>
+      <h2 class="section__h2" id="how-heading">Audit your whole AI history in under a minute.</h2>
     </div>
 
     <div class="steps" role="list">
       <div class="step" role="listitem">
         <span class="step__num" aria-hidden="true">01</span>
         <p class="step__title">Install</p>
-        <p class="step__body">Install via Homebrew, cargo, or the install script. SanitAI runs entirely on your machine — no account, no sign-up, no network calls at runtime.</p>
+        <p class="step__body">Install via Homebrew, pre-built signed tarballs from GitHub Releases, or build from source with Cargo (Rust 1.87+). Zero network calls, no account, no telemetry.</p>
       </div>
       <div class="step" role="listitem">
         <span class="step__num" aria-hidden="true">02</span>
-        <p class="step__title">Scan</p>
-        <p class="step__body"><code class="code">sanitai scan</code> auto-discovers Claude Code, Claude Desktop, and Cursor session files on your machine, runs every detector, and surfaces findings with file, turn, and severity. Nothing is modified.</p>
+        <p class="step__title">Discover &amp; Scan</p>
+        <p class="step__body"><code class="code">sanitai tui</code> or <code class="code">sanitai scan</code> auto-discovers every supported AI tool on your laptop, runs 139 detectors plus optional vault matching, and groups repeated leaks. Filter with <code class="code">--since 7d</code> or <code class="code">--source</code>.</p>
       </div>
       <div class="step" role="listitem">
         <span class="step__num" aria-hidden="true">03</span>
-        <p class="step__title">Redact</p>
-        <p class="step__body"><code class="code">sanitai redact</code> writes a clean copy alongside the original. Rotate the credentials that surfaced. Done.</p>
+        <p class="step__title">Triage &amp; Redact</p>
+        <p class="step__body">Inspect matches in the TUI, suppress false positives, and run <code class="code">sanitai redact</code> for a format-safe <code class="code">.sanitized</code> copy (or atomic <code class="code">--in-place</code>). Rotate the credentials that surfaced. Done.</p>
       </div>
     </div>
   </div>
@@ -1468,12 +1799,12 @@
 <!-- ============================================================
      FEATURES
 ============================================================ -->
-<section class="section" id="features" aria-labelledby="features-heading">
+<section class="section section--alt" id="features" aria-labelledby="features-heading">
   <div class="container">
     <div class="section__head">
       <p class="section__eyebrow">What it does</p>
-      <h2 class="section__h2" id="features-heading">Built for the command line.</h2>
-      <p class="section__lead">Local, offline, and deliberately narrow in scope — SanitAI does one job and does it without asking for an account.</p>
+      <h2 class="section__h2" id="features-heading">Built for the terminal. Ready for every AI workflow.</h2>
+      <p class="section__lead">Local, OS-sandboxed, and deliberately offline — SanitAI pairs a fast scriptable CLI with a full interactive TUI without ever asking for an account.</p>
     </div>
 
     <div class="features-grid" role="list">
@@ -1481,50 +1812,48 @@
       <div class="card feature-card" role="listitem">
         <div class="card-inner">
           <div class="feature-icon" aria-hidden="true">#</div>
-          <p class="feature-title">Secret Detection</p>
-          <p class="feature-body">Scans Claude.ai and OpenAI exports for 8+ categories of leaked credentials — API keys, tokens, passwords, and PII — using pattern matching and entropy analysis. Nothing leaves your machine.</p>
+          <p class="feature-title">139 Detectors + Layered Decode</p>
+          <p class="feature-body">Catches cloud, AI, and SaaS tokens, passwords, HTTP/CLI auth, DB URLs, PEM keys &amp; certs, WireGuard/Age keys, Luhn credit cards, and SWIFT IBANs — with Base64/base64url/Hex/URL/Gzip/JSON-escape decoding, cross-turn reassembly, and smart test-value suppression.</p>
+        </div>
+      </div>
+
+      <div class="card feature-card" role="listitem">
+        <div class="card-inner">
+          <div class="feature-icon" aria-hidden="true">▣</div>
+          <p class="feature-title">Interactive TUI</p>
+          <p class="feature-body">Run <code class="code">sanitai tui</code> for live multi-core scan progress, AI-tool &amp; project columns, an always-ready detail pane, AI provider filtering (<code class="code">a</code>), in-place reveal (<code class="code">v</code>), suppressions (<code class="code">f</code>), open-in-editor (<code class="code">o</code>), format-safe redaction (<code class="code">R</code>), and on-demand JSON reports (<code class="code">e</code>).</p>
+        </div>
+      </div>
+
+      <div class="card feature-card" role="listitem">
+        <div class="card-inner">
+          <div class="feature-icon" aria-hidden="true">🔑</div>
+          <p class="feature-title">Password-Manager Vault Match</p>
+          <p class="feature-body">Check AI chats against your real vault secrets via zero-disk <code class="code">--vault -</code> (RAM-only, zeroized on exit) or one-way HMAC-SHA256 <code class="code">sanitai vault index</code>. Supports 1Password (<code class="code">.1pux</code>, JSON, <code class="code">--op-items</code>), LastPass, Bitwarden, Apple Passwords, KeePassXC, Proton Pass &amp; CSV.</p>
         </div>
       </div>
 
       <div class="card feature-card" role="listitem">
         <div class="card-inner">
           <div class="feature-icon" aria-hidden="true">✂</div>
-          <p class="feature-title">Redact on Export</p>
-          <p class="feature-body">Produces a clean copy of your chat export with findings masked or removed. The original file is never modified.</p>
+          <p class="feature-title">Format-Safe Redaction</p>
+          <p class="feature-body"><code class="code">sanitai redact</code> scrubs AI conversation JSONL, JSON, and ZIP exports without corrupting structure (<code class="code">mask</code>, <code class="code">mask-with-type</code>, <code class="code">hash</code>, <code class="code">partial</code>, <code class="code">vault-ref</code>) and safely refuses binary SQLite databases.</p>
         </div>
       </div>
 
       <div class="card feature-card" role="listitem">
         <div class="card-inner">
           <div class="feature-icon" aria-hidden="true">⚙</div>
-          <p class="feature-title">Custom Rule Engine</p>
-          <p class="feature-body">Write your own detection rules in YAML — define patterns, keywords, entropy thresholds, and severity levels. Ship a <code class="code">.sanitai/rules.yaml</code> with your project to enforce team-wide hygiene.</p>
+          <p class="feature-title">Custom TOML &amp; YAML Rules</p>
+          <p class="feature-body">Drop <code class="code">.toml</code> or <code class="code">.yaml</code> rules into <code class="code">~/.config/sanitai/rules/</code> or pass <code class="code">--rules-dir</code> with Rust regex, <code class="code">min_entropy</code>, and <code class="code">context_keywords</code>. Validate config and rules anytime with <code class="code">sanitai config validate</code>.</p>
         </div>
       </div>
 
       <div class="card feature-card" role="listitem">
         <div class="card-inner">
           <div class="feature-icon" aria-hidden="true">|&gt;</div>
-          <p class="feature-title">Pipe Mode</p>
-          <p class="feature-body">Reads from stdin, writes to stdout. Drop it into any CI/CD pipeline with no config required — <code class="code">cat export.json | sanitai scan</code> is a complete workflow.</p>
-        </div>
-      </div>
-
-      <div class="card feature-card" role="listitem">
-        <div class="card-inner">
-          <div class="feature-icon" aria-hidden="true">📦</div>
-          <p class="feature-title">Multi-format Support</p>
-          <p class="feature-body">Claude.ai and OpenAI Chat exports supported today. GitHub Copilot and Google Gemini exports on the roadmap. One command works the same regardless of which AI tool generated the file.</p>
-          <span class="soon-pill">More coming</span>
-        </div>
-      </div>
-
-      <div class="card feature-card" role="listitem">
-        <div class="card-inner">
-          <div class="feature-icon" aria-hidden="true">⇄</div>
-          <p class="feature-title">Altergo Integration</p>
-          <p class="feature-body">Works natively with <a href="https://altergo.dev" target="_blank" rel="noopener noreferrer">Altergo</a> — the multi-account Claude Code manager. Scan across all your workspaces in one pass. No extra configuration.</p>
-          <span class="soon-pill">Coming soon</span>
+          <p class="feature-title">CI/CD, SARIF &amp; Scoped Scans</p>
+          <p class="feature-body">Slice scans by time (<code class="code">--since 7d</code>) or provider (<code class="code">--source</code>), read <code class="code">--stdin</code>, emit <code class="code">--format json</code> or SARIF 2.1.0 (<code class="code">--format sarif</code>), gate hooks with exit code 1 (or <code class="code">--exit-zero</code>), and use the included <code class="code">pre-push</code> hook.</p>
         </div>
       </div>
 
@@ -1533,67 +1862,48 @@
 </section>
 
 <!-- ============================================================
-     SUPPORTED SOURCES + TRUST SIGNALS
+     TRUST & COMPLIANCE
 ============================================================ -->
-<section class="section section--alt" aria-labelledby="sources-heading">
+<section class="section" id="compliance" aria-labelledby="trust-heading">
   <div class="container">
-    <div class="sources-trust">
+    <div class="trust-compliance">
       <div>
         <div class="section__head section__head--tight">
-          <p class="section__eyebrow">Compatibility</p>
-          <h2 class="section__h2" id="sources-heading">Supported Sources</h2>
+          <p class="section__eyebrow">Verification</p>
+          <h2 class="section__h2" id="trust-heading">Trust &amp; Sandbox Model</h2>
         </div>
-        <table class="sources__table" aria-label="Supported export sources">
-          <thead>
-            <tr>
-              <th scope="col">Source</th>
-              <th scope="col">Format</th>
-              <th scope="col">Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>Claude Code</td>
-              <td>JSONL session files (<code class="code">~/.claude/projects/</code>)</td>
-              <td><span class="status--supported">Supported</span></td>
-            </tr>
-            <tr>
-              <td>Claude Desktop</td>
-              <td>JSON conversation files (auto-discovered)</td>
-              <td><span class="status--supported">Supported</span></td>
-            </tr>
-            <tr>
-              <td>Cursor</td>
-              <td>SQLite workspace storage (<code class="code">.vscdb</code>)</td>
-              <td><span class="status--supported">Supported</span></td>
-            </tr>
-            <tr>
-              <td>GitHub Copilot</td>
-              <td>Chat history</td>
-              <td><span class="status--planned">Planned</span></td>
-            </tr>
-            <tr>
-              <td>Google Gemini</td>
-              <td>Conversation history</td>
-              <td><span class="status--planned">Planned</span></td>
-            </tr>
-          </tbody>
-        </table>
+        <ul class="trust-list" aria-labelledby="trust-heading">
+          <li class="trust-item"><span class="trust-check" aria-hidden="true">✓</span> <span>Zero network calls at runtime — verify yourself with <code class="code">sanitai verify</code>, <code class="code">strace</code>, or <code class="code">fs_usage</code></span></li>
+          <li class="trust-item"><span class="trust-check" aria-hidden="true">✓</span> <span>OS-sandboxed before reading input — macOS Seatbelt (denies IP networking &amp; restricts writes) and Linux seccomp-bpf</span></li>
+          <li class="trust-item"><span class="trust-check" aria-hidden="true">✓</span> <span>Process-hardened at startup — disables core dumps (<code class="code">PR_SET_DUMPABLE</code>) and ptrace attach (<code class="code">PT_DENY_ATTACH</code>)</span></li>
+          <li class="trust-item"><span class="trust-check" aria-hidden="true">✓</span> <span>Keyless Sigstore <code class="code">cosign</code> release signatures, SHA-256 checksums, and CycloneDX SBOM on every release</span></li>
+          <li class="trust-item"><span class="trust-check" aria-hidden="true">✓</span> <span>MIT licensed with zero telemetry — not opt-out, architecturally absent</span></li>
+          <li class="trust-item"><span class="trust-check" aria-hidden="true">✓</span> <span>100% stateless scans — zero scan results, file pointers, byte offsets, or secrets ever persisted to disk</span></li>
+          <li class="trust-item"><span class="trust-check" aria-hidden="true">✓</span> <span>Format-safe redaction writes a <code class="code">.sanitized</code> copy by default; original untouched unless <code class="code">--in-place</code></span></li>
+        </ul>
       </div>
 
       <div>
         <div class="section__head section__head--tight">
-          <p class="section__eyebrow">Verification</p>
-          <h2 class="section__h2" id="trust-heading">Trust Signals</h2>
+          <p class="section__eyebrow">For the audit file</p>
+          <h2 class="section__h2" id="compliance-heading">Compliance Notes</h2>
         </div>
-        <ul class="trust-list" aria-labelledby="trust-heading">
-          <li class="trust-item"><span class="trust-check" aria-hidden="true">✓</span> <span>Zero network calls at runtime — verify with <code class="code">strace</code> or <code class="code">fs_usage</code></span></li>
-          <li class="trust-item"><span class="trust-check" aria-hidden="true">✓</span> <span>Signed binaries via cosign/Sigstore</span></li>
-          <li class="trust-item"><span class="trust-check" aria-hidden="true">✓</span> <span>MIT licensed — read every line on GitHub</span></li>
-          <li class="trust-item"><span class="trust-check" aria-hidden="true">✓</span> <span>No telemetry — not opt-out, architecturally absent</span></li>
-          <li class="trust-item"><span class="trust-check" aria-hidden="true">✓</span> <span>Original file never modified by default</span></li>
-          <li class="trust-item"><span class="trust-check" aria-hidden="true">✓</span> <span>seccomp-bpf sandbox blocks network syscalls on Linux</span></li>
-        </ul>
+        <div class="compliance-stack">
+          <div class="card compliance-card">
+            <div class="card-inner">
+              <p class="compliance__standard">GDPR Art. 32</p>
+              <p class="compliance__title">Local processing — no Art. 28 agreement needed</p>
+              <p class="compliance__body">SanitAI processes data exclusively on the local filesystem inside an OS sandbox. No data crosses a network boundary, no sub-processor is involved, and scans are completely stateless — zero scan results or file pointers are left behind on disk.</p>
+            </div>
+          </div>
+          <div class="card compliance-card">
+            <div class="card-inner">
+              <p class="compliance__standard">SOC 2 CC6.1 / CC6.6</p>
+              <p class="compliance__title">Auditable JSON &amp; SARIF evidence for detective controls</p>
+              <p class="compliance__body">Export machine-readable scan reports with <code class="code">--format json</code> or <code class="code">--format sarif</code> (SARIF 2.1.0) to archive credential-scanning evidence in CI, SIEM, or GRC platforms.</p>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -1602,7 +1912,7 @@
 <!-- ============================================================
      INSTALL (large)
 ============================================================ -->
-<section class="section" id="install" aria-labelledby="install-heading">
+<section class="section section--alt" id="install" aria-labelledby="install-heading">
   <div class="container container--narrow">
     <div class="install-with-nix">
       <div class="install-nix">
@@ -1612,7 +1922,7 @@
             <source srcset="nix-cta.webp" type="image/webp" />
             <img
               src="nix-cta.png"
-              alt="Nix the Raccoon mascot — SanitAI install complete, scan your LLM exports for leaked secrets and API keys"
+              alt="Nix the Raccoon mascot — install SanitAI and scan your local AI chat histories for leaked secrets"
               width="280"
               height="280"
               loading="lazy"
@@ -1621,7 +1931,7 @@
           </picture>
           <div class="nix-ground" aria-hidden="true"></div>
         </div>
-        <p class="install-nix__tagline">Scan before you share.<br>Sleep after you do.</p>
+        <p class="install-nix__tagline">Scan before you share.<br />Sleep after you do.</p>
       </div>
 
       <div class="install-content">
@@ -1633,66 +1943,43 @@
         <div class="install-block install-large card card--glow" role="region" aria-label="Installation commands">
           <div class="install-row">
             <div class="install-code">
-              <span class="comment"># Homebrew</span><br />
+              <span class="comment"># Homebrew (macOS &amp; Linux)</span><br />
               <span class="cmd">brew install thepixelabs/tap/sanitai</span>
             </div>
             <button type="button" class="copy-btn" aria-label="Copy Homebrew install command" data-copy="brew install thepixelabs/tap/sanitai">copy</button>
           </div>
           <div class="install-row">
             <div class="install-code">
-              <span class="comment"># curl</span><br />
-              <span class="cmd">curl -fsSL https://releases.sanitai.dev/install.sh | sh</span>
+              <span class="comment"># Build from source (Rust 1.87+)</span><br />
+              <span class="cmd">cargo install --git https://github.com/thepixelabs/sanitai sanitai-cli</span>
             </div>
-            <button type="button" class="copy-btn" aria-label="Copy curl install command" data-copy="curl -fsSL https://releases.sanitai.dev/install.sh | sh">copy</button>
+            <button type="button" class="copy-btn" aria-label="Copy Cargo install command" data-copy="cargo install --git https://github.com/thepixelabs/sanitai sanitai-cli">copy</button>
           </div>
           <div class="install-row">
             <div class="install-code">
-              <span class="comment"># cargo</span><br />
-              <span class="cmd">cargo install sanitai</span>
+              <span class="comment"># See which AI tools are detected locally, then scan</span><br />
+              <span class="cmd">sanitai discover &amp;&amp; sanitai tui</span>
             </div>
-            <button type="button" class="copy-btn" aria-label="Copy cargo install command" data-copy="cargo install sanitai">copy</button>
+            <button type="button" class="copy-btn" aria-label="Copy discover and TUI command" data-copy="sanitai discover && sanitai tui">copy</button>
+          </div>
+          <div class="install-block__foot">
+            <span>Pre-built signed tarballs for macOS &amp; Linux</span>
+            <a href="https://github.com/thepixelabs/sanitai/releases" class="hero__gh-link" target="_blank" rel="noopener noreferrer">Download from GitHub Releases →</a>
           </div>
         </div>
 
         <details class="cosign-details">
-          <summary>Verify binary signature with cosign</summary>
+          <summary>Verify release tarball signature with cosign</summary>
           <div class="cosign-details__body">
             <code>cosign verify-blob \
-  --certificate-identity https://github.com/thepixelabs/sanitai/.github/workflows/release.yml@refs/heads/main \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --bundle sanitai.bundle \
-  sanitai</code>
+  --certificate sanitai-0.5.1-x86_64-unknown-linux-gnu.tar.gz.cert \
+  --signature sanitai-0.5.1-x86_64-unknown-linux-gnu.tar.gz.sig \
+  --certificate-identity \
+    "https://github.com/thepixelabs/sanitai/.github/workflows/build-release.yml@refs/tags/v0.5.1" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  sanitai-0.5.1-x86_64-unknown-linux-gnu.tar.gz</code>
           </div>
         </details>
-      </div><!-- /.install-content -->
-    </div><!-- /.install-with-nix -->
-  </div>
-</section>
-
-<!-- ============================================================
-     COMPLIANCE
-============================================================ -->
-<section class="section section--alt" id="compliance" aria-labelledby="compliance-heading">
-  <div class="container">
-    <div class="section__head">
-      <p class="section__eyebrow">For the audit file</p>
-      <h2 class="section__h2" id="compliance-heading">Compliance Notes</h2>
-    </div>
-
-    <div class="compliance-grid">
-      <div class="card compliance-card">
-        <div class="card-inner">
-          <p class="compliance__standard">GDPR Art. 32</p>
-          <p class="compliance__title">Local processing — no Art. 28 agreement needed</p>
-          <p class="compliance__body">SanitAI processes data exclusively on the local filesystem. No personal data crosses a network boundary. No data processor agreement under GDPR Art. 28 is required because no sub-processor is involved.</p>
-        </div>
-      </div>
-      <div class="card compliance-card">
-        <div class="card-inner">
-          <p class="compliance__standard">SOC 2 CC6.1 / CC6.6</p>
-          <p class="compliance__title">Auditable scan output as detective control evidence</p>
-          <p class="compliance__body">Scan reports can be retained as evidence of detective controls for logical access restrictions. JSON output format integrates with SIEM and GRC platforms for automated evidence collection.</p>
-        </div>
       </div>
     </div>
   </div>
@@ -1715,7 +2002,15 @@
           Does SanitAI send my conversations to any server?
           <span class="faq-arrow" aria-hidden="true">▶</span>
         </summary>
-        <p class="faq-item__body">No. SanitAI runs entirely on your local machine. Your conversation exports never leave your filesystem. There is no telemetry, no analytics, no network calls of any kind at runtime. Verify with <code class="code">strace</code> on Linux or <code class="code">fs_usage</code> on macOS.</p>
+        <p class="faq-item__body">No. SanitAI is 100% offline, stateless, collects zero telemetry, and applies a read-only OS sandbox (macOS Seatbelt denying IP networking and user-directory writes, or Linux seccomp-bpf) before reading untrusted input. Scan findings live strictly in RAM and vanish when you exit — SanitAI never writes a history database or "treasure map" pointing to unrotated secrets. Verify with <code class="code">sanitai verify</code>, <code class="code">strace</code>, or <code class="code">fs_usage</code>.</p>
+      </details>
+
+      <details class="faq-item">
+        <summary>
+          Which AI tools and conversation sources are supported?
+          <span class="faq-arrow" aria-hidden="true">▶</span>
+        </summary>
+        <p class="faq-item__body">SanitAI auto-discovers Cursor SQLite databases, Claude Code, VS Code Copilot Chat (Code, Insiders, VSCodium), Codex CLI, Gemini CLI, Antigravity, Google Takeout Gemini activity, Claude Desktop &amp; MCP configs, OpenCode, and Cline/Roo/Kilo Code. It also parses ChatGPT and Claude Web exports (<code class="code">.json</code>/<code class="code">.zip</code>), Aider history files, custom <code class="code">SANITAI_EXTRA_PATHS</code> globs, and piped <code class="code">--stdin</code>.</p>
       </details>
 
       <details class="faq-item">
@@ -1723,23 +2018,23 @@
           What types of secrets can SanitAI detect?
           <span class="faq-arrow" aria-hidden="true">▶</span>
         </summary>
-        <p class="faq-item__body">SanitAI detects API keys for AWS, GCP, Azure, Stripe, Twilio, OpenAI, Anthropic, and GitHub; database connection strings (PostgreSQL, MySQL, MongoDB); PEM private keys and SSH keys; bearer tokens; and PII including email addresses and phone numbers. Custom YAML rules let you extend detection for your own patterns.</p>
+        <p class="faq-item__body">SanitAI ships with 139 built-in detectors covering cloud, AI, and SaaS tokens (AWS, GCP, Azure, OpenAI, Anthropic, Groq, xAI, GitHub, GitLab, Stripe, Slack, and 50+ more), passwords and HTTP/CLI auth, database URLs, PEM private keys, certificates and WireGuard/Age keys, Luhn-validated credit cards and SWIFT mod-97 IBANs, 1Password secrets, plus zero-disk (<code class="code">--vault -</code>) or one-way HMAC (<code class="code">sanitai vault index</code>) matching against 1Password, LastPass, Bitwarden, Apple Passwords, KeePassXC, and Proton Pass. Custom TOML and YAML rules extend detection for internal formats.</p>
       </details>
 
       <details class="faq-item">
         <summary>
-          Which LLM conversation sources are supported?
+          Does SanitAI scan my regular source code or project files?
           <span class="faq-arrow" aria-hidden="true">▶</span>
         </summary>
-        <p class="faq-item__body">SanitAI auto-discovers Claude Code session files (<code class="code">~/.claude/projects/**/*.jsonl</code>), Claude Desktop conversation JSON files, and Cursor workspace SQLite databases. You can also pass any file or directory explicitly (<code class="code">sanitai scan &lt;path&gt;</code>), or pipe content in via stdin. No export or download step required. GitHub Copilot and Google Gemini support are planned.</p>
+        <p class="faq-item__body">No. SanitAI strictly parses AI conversation histories, export archives, and AI tool MCP configs/logs. Regular source files, <code class="code">.env</code> files, and binaries are skipped automatically so scans stay fast and focused on forgotten AI logs. To scan arbitrary text, pipe it with <code class="code">sanitai scan --stdin</code>.</p>
       </details>
 
       <details class="faq-item">
         <summary>
-          Can I run SanitAI in a CI/CD pipeline?
+          Can I run SanitAI in a CI/CD pipeline or filter recent chats?
           <span class="faq-arrow" aria-hidden="true">▶</span>
         </summary>
-        <p class="faq-item__body">Yes. SanitAI exits with code 1 when findings are present, making it compatible with any CI/CD system. Use <code class="code">--format json</code> for machine-readable output and <code class="code">--exit-zero</code> for non-blocking canary scans.</p>
+        <p class="faq-item__body">Yes. SanitAI exits with code 1 when reportable findings are present, making it compatible with any CI/CD system or git pre-push hook. Use <code class="code">--format json</code> or <code class="code">--format sarif</code> (SARIF 2.1.0), <code class="code">--exit-zero</code> for non-blocking canary scans, <code class="code">--since 7d</code> to scan recent chats only, and <code class="code">--source</code> to filter specific AI providers.</p>
       </details>
 
       <details class="faq-item">
@@ -1747,7 +2042,7 @@
           How do I suppress false positives?
           <span class="faq-arrow" aria-hidden="true">▶</span>
         </summary>
-        <p class="faq-item__body">Disable specific detectors in <code class="code">~/.config/sanitai/config.toml</code> using <code class="code">disable_detectors = ['email_address']</code>. Custom rules support <code class="code">context_keywords</code> to narrow pattern matching and reduce false positives for your environment.</p>
+        <p class="faq-item__body">SanitAI automatically classifies and hides vendor test values, documentation quotes, and educational snippets by default (use <code class="code">--show-all</code> to inspect them). You can also disable detectors under <code class="code">[policy]</code> in <code class="code">~/.config/sanitai/config.toml</code>, skip paths with <code class="code">ignore_patterns</code> or <code class="code">--ignore</code>, suppress individual fingerprints in <code class="code">sanitai tui</code> (saved in <code class="code">suppressions.json</code>), or narrow custom TOML/YAML rules with <code class="code">context_keywords</code> and <code class="code">min_entropy</code>.</p>
       </details>
 
     </div>
@@ -1771,7 +2066,8 @@
         <nav class="footer__links" aria-label="Footer navigation">
           <a href="https://github.com/thepixelabs/sanitai" class="footer__link" target="_blank" rel="noopener noreferrer">SanitAI on GitHub</a>
           <a href="https://github.com/thepixelabs/sanitai/tree/main/docs" class="footer__link" target="_blank" rel="noopener noreferrer">Docs</a>
-          <a href="#compliance" class="footer__link">Compliance</a>
+          <a href="#sources" class="footer__link">Supported AI Tools</a>
+          <a href="#compliance" class="footer__link">Trust &amp; Compliance</a>
           <a href="https://github.com/thepixelabs/sanitai/security" class="footer__link" target="_blank" rel="noopener noreferrer">Security</a>
           <a href="https://github.com/thepixelabs/sanitai/releases" class="footer__link" target="_blank" rel="noopener noreferrer">Changelog</a>
         </nav>
@@ -1785,7 +2081,7 @@
       </div>
     </div>
     <p class="footer__legal">
-      MIT licensed · No telemetry · This site uses Plausible Analytics (cookieless, no fingerprinting)
+      MIT licensed · No telemetry · Zero tracking or cookies on this site
     </p>
   </div>
 </footer>
@@ -1797,9 +2093,6 @@
 ============================================================ -->
 <script>
   // ── Theme switch ─────────────────────────────────────────────────
-  // Storage key `px-theme` is preserved so returning visitors keep their
-  // choice. Nothing is written until the visitor explicitly picks a theme;
-  // until then the page follows prefers-color-scheme live.
   (function() {
     var root = document.documentElement;
     var buttons = document.querySelectorAll('[data-theme-set]');
@@ -1830,9 +2123,60 @@
     }
   })();
 
+  // ── Terminal workflow tabs (WAI-ARIA + hidden="until-found" sync) ─
+  (function() {
+    var tablist = document.querySelector('.terminal__tabs[role="tablist"]');
+    if (!tablist) return;
+    var tabs = Array.prototype.slice.call(tablist.querySelectorAll('[role="tab"]'));
+    var panels = tabs.map(function(tab) {
+      return document.querySelector('[role="tabpanel"][aria-labelledby="' + tab.id + '"]');
+    });
+
+    function selectTab(index, shouldFocus) {
+      for (var i = 0; i < tabs.length; i++) {
+        var active = i === index;
+        tabs[i].setAttribute('aria-selected', active ? 'true' : 'false');
+        tabs[i].setAttribute('tabindex', active ? '0' : '-1');
+        if (panels[i]) {
+          if (active) {
+            panels[i].removeAttribute('hidden');
+            panels[i].setAttribute('tabindex', '0');
+          } else {
+            panels[i].setAttribute('hidden', 'until-found');
+            panels[i].removeAttribute('tabindex');
+          }
+        }
+      }
+      if (tabs[index]) {
+        if (shouldFocus) tabs[index].focus();
+        if (tabs[index].scrollIntoView) {
+          tabs[index].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+      }
+    }
+
+    tabs.forEach(function(tab, idx) {
+      tab.addEventListener('click', function() { selectTab(idx, false); });
+      tab.addEventListener('keydown', function(e) {
+        var next = null;
+        if (e.key === 'ArrowRight') next = (idx + 1) % tabs.length;
+        else if (e.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = tabs.length - 1;
+        if (next !== null) {
+          e.preventDefault();
+          selectTab(next, true);
+        }
+      });
+    });
+
+    panels.forEach(function(panel, idx) {
+      if (!panel) return;
+      panel.addEventListener('beforematch', function() { selectTab(idx, false); });
+    });
+  })();
+
   // ── Copy buttons ─────────────────────────────────────────────────
-  // States: idle → busy → success | error → idle. The visible label and a
-  // polite live region both change so the result is announced.
   (function() {
     var status = document.getElementById('copy-status');
     var RESET_MS = 1800;
@@ -1908,7 +2252,7 @@
 
     function setWidths() {
       var wrapper = track.parentElement;
-      var w       = wrapper.getBoundingClientRect().width - 8; // wrapper padding: 4px each side
+      var w       = wrapper.getBoundingClientRect().width - 8;
       var vis     = visibleCount();
       var slideW  = (w - gapPx() * (vis - 1)) / vis;
       slides.forEach(function(s) { s.style.width = slideW + 'px'; s.style.minWidth = slideW + 'px'; });
@@ -1947,13 +2291,12 @@
     function advance() { goTo(current + 1 > maxIdx() ? 0 : current + 1); }
     function retreat() { goTo(current - 1 < 0 ? maxIdx() : current - 1); }
 
-    // Autoplay only when the visitor has not asked for reduced motion and the tab is visible.
     function startAuto() {
       stopAuto();
       if (reduceMotion.matches || document.hidden) return;
       autoTimer = setInterval(advance, 5000);
     }
-    function stopAuto()  { clearInterval(autoTimer); autoTimer = null; }
+    function stopAuto() { clearInterval(autoTimer); autoTimer = null; }
 
     buildDots();
     setWidths();
@@ -1998,22 +2341,22 @@
     if (!quipEl) return;
     var quips = [
       'Found 3. Again.',
-      'That\'s an AWS key.',
+      'Cursor, Codex, Claude. All three.',
+      'Still sitting in state.vscdb.',
+      '139 detectors. Zero sockets.',
       'Rotated. Right?',
-      'Classic.',
-      'This one\'s live.',
-      'Seen this before.',
-      'Not my first export.',
-      'sk- prefix. Lovely.',
-      'AKIA. Every time.',
+      'Base64 did not hide it.',
+      'sk-proj-. Every time.',
+      'AKIA. Classic.',
       'Did you mean to paste that?',
       'Exported Monday. Found Tuesday.',
-      'That DB string works. I checked.',
-      'Four conversations. Eight keys.',
+      'Zero network calls. Still caught it.',
+      'Four editors. Eight keys.',
       'You\'re welcome.',
     ];
     var idx = Math.floor(Math.random() * quips.length);
     quipEl.textContent = quips[idx];
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     setInterval(function() {
       quipEl.style.opacity = '0';
       setTimeout(function() {

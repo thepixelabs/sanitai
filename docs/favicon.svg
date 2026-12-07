@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="SanitAI — Nix the Raccoon">
+  <defs>
+    <radialGradient id="lens" cx="38%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#FFE478" />
+      <stop offset="45%" stop-color="#E5A218" />
+      <stop offset="100%" stop-color="#8A5205" />
+    </radialGradient>
+    <linearGradient id="rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#B09A60" />
+      <stop offset="50%" stop-color="#6B5C3A" />
+      <stop offset="100%" stop-color="#3E3524" />
+    </linearGradient>
+    <linearGradient id="fur" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#9A8E84" />
+      <stop offset="100%" stop-color="#5E544D" />
+    </linearGradient>
+  </defs>
+
+  <!-- Dark backdrop matching bg-0 (#0D0E14) -->
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#0D0E14" stroke="#BE48E0" stroke-opacity="0.38" stroke-width="1.5" />
+
+  <!-- Raccoon ears -->
+  <path d="M13 26 L11 10 C11 8.5 13 7.8 14.5 9 L25 18 Z" fill="#7D7269" />
+  <path d="M15 23 L14 13 L21.5 18.5 Z" fill="#2E2623" />
+  <path d="M51 26 L53 10 C53 8.5 51 7.8 49.5 9 L39 18 Z" fill="#7D7269" />
+  <path d="M49 23 L50 13 L42.5 18.5 Z" fill="#2E2623" />
+
+  <!-- Head silhouette -->
+  <path d="M12 31 C12 20 20.5 14 32 14 C43.5 14 52 20 52 31 C52 38 49 42 45 45.5 C41 49 36.5 53 32 53 C27.5 53 23 49 19 45.5 C15 42 12 38 12 31 Z" fill="url(#fur)" />
+
+  <!-- Forehead stripe -->
+  <path d="M29 14.5 L35 14.5 L33.5 27 L30.5 27 Z" fill="#3B332F" opacity="0.65" />
+
+  <!-- Cheek tufts & lighter muzzle -->
+  <path d="M11 34 L15 31 L16 39 L12 37 Z" fill="#7C7067" />
+  <path d="M53 34 L49 31 L48 39 L52 37 Z" fill="#7C7067" />
+  <path d="M21 43 C21 38 25.5 36.5 32 36.5 C38.5 36.5 43 38 43 43 C43 48.5 37.5 52.5 32 52.5 C26.5 52.5 21 48.5 21 43 Z" fill="#CFC6BE" />
+
+  <!-- Dark raccoon eye mask -->
+  <path d="M13 30 C13 25.5 18.5 24 26 26 L32 28 L38 26 C45.5 24 51 25.5 51 30 C51 36.5 46 40 39 39.5 L32 37.5 L25 39.5 C18 40 13 36.5 13 30 Z" fill="#1F1B1A" />
+
+  <!-- Goggle strap -->
+  <rect x="10" y="29" width="44" height="5" rx="2.5" fill="#2A2730" />
+
+  <!-- Goggle bridge -->
+  <path d="M28.5 31 Q32 29.2 35.5 31 L35.5 34 Q32 32.6 28.5 34 Z" fill="#4E4532" />
+
+  <!-- Left golden goggle -->
+  <circle cx="22.5" cy="32" r="9.5" fill="url(#rim)" stroke="#17151C" stroke-width="1.2" />
+  <circle cx="22.5" cy="32" r="7.2" fill="url(#lens)" />
+  <circle cx="23.5" cy="32.5" r="2.6" fill="#2C1B08" opacity="0.6" />
+  <path d="M17.5 29 A6 6 0 0 1 24 26.2" fill="none" stroke="#FFF4B8" stroke-width="1.6" stroke-linecap="round" opacity="0.85" />
+
+  <!-- Right golden goggle -->
+  <circle cx="41.5" cy="32" r="9.5" fill="url(#rim)" stroke="#17151C" stroke-width="1.2" />
+  <circle cx="41.5" cy="32" r="7.2" fill="url(#lens)" />
+  <circle cx="40.5" cy="32.5" r="2.6" fill="#2C1B08" opacity="0.6" />
+  <path d="M36.5 29 A6 6 0 0 1 43 26.2" fill="none" stroke="#FFF4B8" stroke-width="1.6" stroke-linecap="round" opacity="0.85" />
+
+  <!-- Nose & subtle smile -->
+  <ellipse cx="32" cy="44" rx="4.2" ry="3.1" fill="#15141A" />
+  <ellipse cx="30.8" cy="43.1" rx="1.4" ry="0.8" fill="#5D5A68" />
+  <path d="M27.5 48.2 Q32 51 36.5 48.2" fill="none" stroke="#362E2B" stroke-width="1.5" stroke-linecap="round" />
+
+  <!-- Subtle acid-green scanner glint on bottom-right corner -->
+  <circle cx="52.5" cy="52.5" r="2.2" fill="#39FF14" />
+</svg>
