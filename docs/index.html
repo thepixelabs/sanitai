@@ -809,11 +809,20 @@
       margin-bottom: var(--space-4);
     }
     .sources-group__title {
+      display: inline-flex; align-items: center; gap: 0.5rem;
       font-family: var(--font-mono);
       font-size: var(--fs-mono);
       font-weight: 600;
       color: var(--text-1);
       letter-spacing: 0.03em;
+    }
+    .sources-group__title--auto::before {
+      content: '';
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: var(--acid);
+      box-shadow: 0 0 8px var(--acid);
+      flex-shrink: 0;
     }
     .sources-group__hint {
       font-family: var(--font-mono);
@@ -848,22 +857,16 @@
       font-weight: 600;
       color: var(--text-1);
     }
-    .source-card__badge {
+    .source-card__format {
       font-family: var(--font-mono);
-      font-size: 0.64rem;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      color: var(--acid-text);
-      background: var(--tint-acid);
-      border: 1px solid var(--acid-text);
-      border-radius: var(--radius-pill);
-      padding: 0.12rem 0.55rem;
+      font-size: 0.66rem;
+      letter-spacing: 0.03em;
+      color: var(--text-3);
+      background: var(--bg-3);
+      border: 1px solid var(--line-soft);
+      border-radius: var(--radius-sm);
+      padding: 0.14rem 0.48rem;
       white-space: nowrap;
-    }
-    .source-card__badge--export {
-      color: var(--accent-text);
-      background: var(--tint-accent);
-      border-color: var(--accent-text);
     }
     .source-card__paths {
       font-family: var(--font-ui);
@@ -1529,7 +1532,7 @@
 
     <div class="sources-group">
       <div class="sources-group__head">
-        <h3 class="sources-group__title">Auto-Discovered Locally</h3>
+        <h3 class="sources-group__title sources-group__title--auto">Auto-Discovered Locally</h3>
         <span class="sources-group__hint">Run <code class="code">sanitai discover</code> to list what's on your machine</span>
       </div>
 
@@ -1538,7 +1541,7 @@
           <div class="card-inner">
             <div class="source-card__top">
               <span class="source-card__name">Cursor</span>
-              <span class="source-card__badge">Auto-discovered</span>
+              <span class="source-card__format">SQLite</span>
             </div>
             <p class="source-card__paths"><code class="code">workspaceStorage/**/state.vscdb</code> &amp; <code class="code">globalStorage/state.vscdb</code> (<code class="code">ItemTable</code> + <code class="code">cursorDiskKV</code> read-only SQLite)</p>
           </div>
@@ -1548,7 +1551,7 @@
           <div class="card-inner">
             <div class="source-card__top">
               <span class="source-card__name">Claude Code</span>
-              <span class="source-card__badge">Auto-discovered</span>
+              <span class="source-card__format">JSONL</span>
             </div>
             <p class="source-card__paths"><code class="code">~/.claude/projects/**/*.jsonl</code> (incl. subagents, thinking, tool calls &amp; results) and <code class="code">~/.claude/history.jsonl</code></p>
           </div>
@@ -1558,7 +1561,7 @@
           <div class="card-inner">
             <div class="source-card__top">
               <span class="source-card__name">VS Code Copilot Chat</span>
-              <span class="source-card__badge">Auto-discovered</span>
+              <span class="source-card__format">JSON / JSONL / Logs</span>
             </div>
             <p class="source-card__paths"><code class="code">chatSessions/*.{json,jsonl}</code>, <code class="code">emptyWindowChatSessions</code> &amp; Copilot Chat logs across Code, Code Insiders &amp; VSCodium</p>
           </div>
@@ -1568,7 +1571,7 @@
           <div class="card-inner">
             <div class="source-card__top">
               <span class="source-card__name">Codex CLI</span>
-              <span class="source-card__badge">Auto-discovered</span>
+              <span class="source-card__format">JSONL</span>
             </div>
             <p class="source-card__paths"><code class="code">~/.codex/sessions/**/*.jsonl</code> &amp; <code class="code">~/.codex/history.jsonl</code></p>
           </div>
@@ -1578,7 +1581,7 @@
           <div class="card-inner">
             <div class="source-card__top">
               <span class="source-card__name">Gemini CLI, Antigravity &amp; Takeout</span>
-              <span class="source-card__badge">Auto-discovered</span>
+              <span class="source-card__format">JSON / JSONL</span>
             </div>
             <p class="source-card__paths"><code class="code">~/.gemini/tmp/*/chats/session-*.json</code>, <code class="code">logs.json</code>, Antigravity <code class="code">transcript.jsonl</code> &amp; Google Takeout <code class="code">MyActivity.json</code></p>
           </div>
@@ -1588,7 +1591,7 @@
           <div class="card-inner">
             <div class="source-card__top">
               <span class="source-card__name">Claude Desktop &amp; MCP Configs</span>
-              <span class="source-card__badge">Auto-discovered</span>
+              <span class="source-card__format">JSON / Logs</span>
             </div>
             <p class="source-card__paths"><code class="code">claude_desktop_config.json</code>, <code class="code">Logs/Claude/mcp*.log</code>, <code class="code">~/.claude.json</code>, <code class="code">~/.cursor/mcp.json</code> &amp; <code class="code">~/.mcp.json</code></p>
           </div>
@@ -1598,7 +1601,7 @@
           <div class="card-inner">
             <div class="source-card__top">
               <span class="source-card__name">OpenCode</span>
-              <span class="source-card__badge">Auto-discovered</span>
+              <span class="source-card__format">SQLite / JSON</span>
             </div>
             <p class="source-card__paths"><code class="code">~/.local/share/opencode/opencode.db</code> (read-only SQLite), <code class="code">storage/**/*.json</code> &amp; <code class="code">tool-output/*</code></p>
           </div>
@@ -1608,7 +1611,7 @@
           <div class="card-inner">
             <div class="source-card__top">
               <span class="source-card__name">Cline / Roo Code / Kilo Code</span>
-              <span class="source-card__badge">Auto-discovered</span>
+              <span class="source-card__format">JSON</span>
             </div>
             <p class="source-card__paths"><code class="code">tasks/*/{api_conversation_history,ui_messages}.json</code> across VS Code, Insiders, VSCodium &amp; Cursor</p>
           </div>
@@ -1627,7 +1630,7 @@
           <div class="card-inner">
             <div class="source-card__top">
               <span class="source-card__name">ChatGPT &amp; Claude Web</span>
-              <span class="source-card__badge source-card__badge--export">Export</span>
+              <span class="source-card__format">JSON / ZIP</span>
             </div>
             <p class="source-card__paths"><code class="code">conversations.json</code> &amp; <code class="code">.zip</code> exports (incl. code blocks, tool output &amp; reasoning thoughts, with zip-bomb caps)</p>
           </div>
@@ -1637,7 +1640,7 @@
           <div class="card-inner">
             <div class="source-card__top">
               <span class="source-card__name">Aider</span>
-              <span class="source-card__badge source-card__badge--export">Explicit path</span>
+              <span class="source-card__format">Markdown / History</span>
             </div>
             <p class="source-card__paths"><code class="code">.aider.chat.history.md</code>, <code class="code">.aider.input.history</code> &amp; <code class="code">.aider.llm.history</code> in any repo</p>
           </div>
@@ -1647,7 +1650,7 @@
           <div class="card-inner">
             <div class="source-card__top">
               <span class="source-card__name">Stdin &amp; Extra Globs</span>
-              <span class="source-card__badge source-card__badge--export">Flexible</span>
+              <span class="source-card__format">Pipe / Globs</span>
             </div>
             <p class="source-card__paths">Pipe raw text with <code class="code">sanitai scan --stdin</code> (or <code class="code">-</code>), or add custom locations via <code class="code">SANITAI_EXTRA_PATHS</code></p>
           </div>
