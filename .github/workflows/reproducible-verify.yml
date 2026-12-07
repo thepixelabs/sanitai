@@ -63,7 +63,7 @@ jobs:
         # Pin cargo-zigbuild for deterministic Linux cross-builds across
         # rust-toolchain.toml (1.89.0) and build-release.yml.
         run: |
-          pip install ziglang
+          pip install "ziglang==0.17.1"
           cargo install cargo-zigbuild --version '^0.21' --locked
 
       - name: Verify Cargo.lock committed

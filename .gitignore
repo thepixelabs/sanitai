@@ -16,6 +16,23 @@
 .env
 .env.*
 !.env.example
+.dev.vars
+config.local.toml
+secrets.json
+
+# Password-manager vault exports, local databases & SanitAI local state
+*.1pux
+*.kdbx
+*.opvault
+*.csv
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.vscdb
+vault.idx
+suppressions.json
 
 # Claude Code artifacts (settings, memory, worktree metadata)
 .claude/
@@ -57,7 +74,12 @@ dist/
 *.pfx
 *.crt
 *.cer
+*.age
 cosign.key
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
 
 # Loose image files (design/marketing assets; exceptions for landing page below)
 *.png

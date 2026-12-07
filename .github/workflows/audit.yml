@@ -21,7 +21,7 @@ jobs:
           toolchain: "1.89.0"
       - name: cargo audit
         run: |
-          cargo install cargo-audit --locked
+          cargo install cargo-audit --version "=0.23.0" --locked
           cargo audit
       - name: cargo deny
         uses: EmbarkStudios/cargo-deny-action@a4d2d701318fdc1c6ae17ba8cea8f329c5110eb2 # v2.0.17
