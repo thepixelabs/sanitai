@@ -521,7 +521,10 @@ fn parse_1pux(bytes: &[u8]) -> Result<ParsedVault, VaultError> {
         let f = archive
             .by_index(i)
             .map_err(|e| VaultError::Parse(format!("corrupt .1pux: {e}")))?;
-        if f.name() == "export.data" || f.name().ends_with("/export.data") {
+        let name = f
+            .name()
+            .map_err(|e| VaultError::Parse(format!("invalid .1pux entry name: {e}")))?;
+        if name == "export.data" || name.ends_with("/export.data") {
             target_idx = Some(i);
             break;
         }

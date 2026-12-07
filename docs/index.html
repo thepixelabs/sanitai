@@ -49,7 +49,7 @@
     "applicationCategory": "DeveloperApplication",
     "applicationSubCategory": "SecurityApplication",
     "operatingSystem": "macOS, Linux",
-    "softwareVersion": "0.6.0",
+    "softwareVersion": "0.6.1",
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
     "description": "Offline, OS-sandboxed CLI and TUI that scans local AI conversation histories, MCP configs, and web exports across Claude Code, Cursor, Copilot Chat, Codex CLI, Gemini CLI, Antigravity, ChatGPT, OpenCode, Cline/Roo/Kilo Code, and Aider for leaked API keys, passwords, certificates, credit cards, and password-manager vault secrets.",
     "url": "https://sanitai.pixelabs.net/",
@@ -1292,7 +1292,7 @@
     <div class="hero__grid">
       <!-- Left: copy + supported tools + install -->
       <div class="hero__left">
-        <p class="hero__eyebrow">v0.6.0 · MIT · Offline CLI &amp; TUI · 139 Detectors</p>
+        <p class="hero__eyebrow">v0.6.1 · MIT · Offline CLI &amp; TUI · 139 Detectors</p>
         <h1 class="hero__h1 glitch-text" id="hero-heading">
           Your AI chat history <br />is a credential store.
         </h1>
@@ -1336,7 +1336,7 @@
           </div>
           <div class="install-row">
             <div class="install-code">
-              <span class="comment"># Build from source (Rust 1.87+)</span><br />
+              <span class="comment"># Build from source (Rust 1.89+)</span><br />
               <span class="cmd">cargo install --git https://github.com/thepixelabs/sanitai sanitai-cli</span>
             </div>
             <button type="button" class="copy-btn" aria-label="Copy Cargo install command" data-copy="cargo install --git https://github.com/thepixelabs/sanitai sanitai-cli">copy</button>
@@ -1411,7 +1411,7 @@
           <!-- Panel 1: sanitai scan (faithful to crates/sanitai-cli/src/output.rs) -->
           <div class="terminal__panel" role="tabpanel" aria-labelledby="tab-scan" tabindex="0">
             <div class="terminal__body"><span class="t-prompt">$ </span><span class="t-cmd">sanitai scan</span>
-<span class="t-accent">◉‿◉</span> <span class="t-cmd">SanitAI v0.6.0</span> <span class="t-meta">· 18 file(s), 2,140 turn(s) scanned</span>
+<span class="t-accent">◉‿◉</span> <span class="t-cmd">SanitAI v0.6.1</span> <span class="t-meta">· 18 file(s), 2,140 turn(s) scanned</span>
 
 <span class="t-high">[HIGH  ]</span> <span class="t-cmd">AWS Access Key</span>  <span class="t-cyan">AKIA••••••••MPLE</span>  <span class="t-meta">[a1b2c3d4]</span>  <span class="t-accent">×2 in 2 files</span>
          <span class="t-meta">why:</span> matches the provider's documented key format
@@ -1446,7 +1446,7 @@
           <!-- Panel 2: sanitai tui -->
           <div class="terminal__panel" role="tabpanel" aria-labelledby="tab-tui" hidden="until-found">
             <div class="terminal__body"><span class="t-prompt">$ </span><span class="t-cmd">sanitai tui</span>
-<span class="t-accent">┌─ ◉‿◉ SanitAI v0.6.0 · 5 secrets (6 places): 4 HIGH 1 MED · 18 files ─────────────────────┐</span>
+<span class="t-accent">┌─ ◉‿◉ SanitAI v0.6.1 · 5 secrets (6 places): 4 HIGH 1 MED · 18 files ─────────────────────┐</span>
 │ <span class="t-meta">  Sev   AI Tool      Project / Chat   Secret Type             Secret / Count       Where</span> │
 │<span class="t-row-hi"> <span class="t-high">▸ HIGH</span>  <span class="t-cyan">Claude Code</span>  payments         AWS Access Key          ×2 AKIA••••••••MPLE  L47  </span> │
 │ <span class="t-high">  HIGH</span>  <span class="t-cyan">MCP Config</span>   ~/.cursor/mcp    OpenAI Project Key      sk-pro••••••••9kQz   L12   │
@@ -1780,7 +1780,7 @@
       <div class="step" role="listitem">
         <span class="step__num" aria-hidden="true">01</span>
         <p class="step__title">Install</p>
-        <p class="step__body">Install via Homebrew, pre-built signed tarballs from GitHub Releases, or build from source with Cargo (Rust 1.87+). Zero network calls, no account, no telemetry.</p>
+        <p class="step__body">Install via Homebrew, pre-built signed tarballs from GitHub Releases, or build from source with Cargo (Rust 1.89+). Zero network calls, no account, no telemetry.</p>
       </div>
       <div class="step" role="listitem">
         <span class="step__num" aria-hidden="true">02</span>
@@ -1950,7 +1950,7 @@
           </div>
           <div class="install-row">
             <div class="install-code">
-              <span class="comment"># Build from source (Rust 1.87+)</span><br />
+              <span class="comment"># Build from source (Rust 1.89+)</span><br />
               <span class="cmd">cargo install --git https://github.com/thepixelabs/sanitai sanitai-cli</span>
             </div>
             <button type="button" class="copy-btn" aria-label="Copy Cargo install command" data-copy="cargo install --git https://github.com/thepixelabs/sanitai sanitai-cli">copy</button>
@@ -1972,12 +1972,12 @@
           <summary>Verify release tarball signature with cosign</summary>
           <div class="cosign-details__body">
             <code>cosign verify-blob \
-  --certificate sanitai-0.6.0-x86_64-unknown-linux-gnu.tar.gz.cert \
-  --signature sanitai-0.6.0-x86_64-unknown-linux-gnu.tar.gz.sig \
+  --certificate sanitai-0.6.1-x86_64-unknown-linux-gnu.tar.gz.cert \
+  --signature sanitai-0.6.1-x86_64-unknown-linux-gnu.tar.gz.sig \
   --certificate-identity \
-    "https://github.com/thepixelabs/sanitai/.github/workflows/build-release.yml@refs/tags/v0.6.0" \
+    "https://github.com/thepixelabs/sanitai/.github/workflows/build-release.yml@refs/tags/v0.6.1" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  sanitai-0.6.0-x86_64-unknown-linux-gnu.tar.gz</code>
+  sanitai-0.6.1-x86_64-unknown-linux-gnu.tar.gz</code>
           </div>
         </details>
       </div>

@@ -12,22 +12,22 @@ class Sanitai < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/thepixelabs/sanitai/releases/download/v0.6.0/sanitai-0.6.0-aarch64-apple-darwin.tar.gz"
+      url "https://github.com/thepixelabs/sanitai/releases/download/v0.6.1/sanitai-0.6.1-aarch64-apple-darwin.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000000"
     end
     on_intel do
-      url "https://github.com/thepixelabs/sanitai/releases/download/v0.6.0/sanitai-0.6.0-x86_64-apple-darwin.tar.gz"
+      url "https://github.com/thepixelabs/sanitai/releases/download/v0.6.1/sanitai-0.6.1-x86_64-apple-darwin.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000000"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/thepixelabs/sanitai/releases/download/v0.6.0/sanitai-0.6.0-aarch64-unknown-linux-gnu.tar.gz"
+      url "https://github.com/thepixelabs/sanitai/releases/download/v0.6.1/sanitai-0.6.1-aarch64-unknown-linux-gnu.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000000"
     end
     on_intel do
-      url "https://github.com/thepixelabs/sanitai/releases/download/v0.6.0/sanitai-0.6.0-x86_64-unknown-linux-gnu.tar.gz"
+      url "https://github.com/thepixelabs/sanitai/releases/download/v0.6.1/sanitai-0.6.1-x86_64-unknown-linux-gnu.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000000"
     end
   end

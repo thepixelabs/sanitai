@@ -58,7 +58,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 figment   = { version = "0.10", features = ["toml", "env"] }
 
 # Archives (ChatGPT / Claude web ZIP exports)
-zip = { version = "2.2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Display width (TUI alignment)
 unicode-width = "0.1"
@@ -72,7 +72,7 @@ glob      = "0.3"
 dirs-next = "2"
 
 # SQLite (read-only Cursor & OpenCode IDE databases)
-rusqlite  = { version = "0.31", features = ["bundled"] }
+rusqlite  = { version = "0.43", features = ["bundled"] }
 
 # Crypto primitives (redactor)
 hmac      = "0.12"

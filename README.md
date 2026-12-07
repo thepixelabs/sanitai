@@ -36,7 +36,7 @@ brew install thepixelabs/tap/sanitai
 
 Download macOS (`aarch64`/`x86_64`) and Linux (`x86_64`/`aarch64` glibc, `x86_64` musl) archives with cosign signatures, SHA-256 checksums, and CycloneDX SBOM from [GitHub Releases](https://github.com/thepixelabs/sanitai/releases).
 
-**Build from source (Rust 1.87+)**
+**Build from source (Rust 1.89+)**
 
 ```sh
 cargo install --git https://github.com/thepixelabs/sanitai sanitai-cli
@@ -57,7 +57,7 @@ sanitai scan --source claude,codex # Restrict auto-discovery to specific AI prov
 Example `sanitai scan` output:
 
 ```text
-◉‿◉ SanitAI v0.6.0 · 18 file(s), 2,140 turn(s) scanned
+◉‿◉ SanitAI v0.6.1 · 18 file(s), 2,140 turn(s) scanned
 
 [HIGH  ] AWS Access Key  AKIA••••••••MPLE  [a1b2c3d4]  ×2 in 2 files
          why: matches the provider's documented key format
@@ -235,12 +235,12 @@ sudo fs_usage -w -f network sanitai                  # macOS — zero network ac
 
 ```sh
 cosign verify-blob \
-  --certificate sanitai-0.6.0-x86_64-unknown-linux-gnu.tar.gz.cert \
-  --signature sanitai-0.6.0-x86_64-unknown-linux-gnu.tar.gz.sig \
+  --certificate sanitai-0.6.1-x86_64-unknown-linux-gnu.tar.gz.cert \
+  --signature sanitai-0.6.1-x86_64-unknown-linux-gnu.tar.gz.sig \
   --certificate-identity \
-    "https://github.com/thepixelabs/sanitai/.github/workflows/build-release.yml@refs/tags/v0.6.0" \
+    "https://github.com/thepixelabs/sanitai/.github/workflows/build-release.yml@refs/tags/v0.6.1" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  sanitai-0.6.0-x86_64-unknown-linux-gnu.tar.gz
+  sanitai-0.6.1-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 ---

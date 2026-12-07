@@ -9,7 +9,7 @@ on:
 permissions: {}
 
 env:
-  RUST_TOOLCHAIN: "1.87.0"
+  RUST_TOOLCHAIN: "1.89.0"
   BIN_NAME: sanitai
 
 jobs:
@@ -60,7 +60,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
-          toolchain: "1.87.0"
+          toolchain: "1.89.0"
           targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
@@ -84,9 +84,8 @@ jobs:
 
       - name: Install zig + cargo-zigbuild (Linux cross targets)
         if: matrix.cross == true
-        # Pin cargo-zigbuild: 0.22+ requires rustc 1.88, but this repo is pinned
-        # to 1.87.0 via rust-toolchain.toml. Bump this in lockstep with the
-        # rustc version pin.
+        # Pin cargo-zigbuild for deterministic Linux cross-builds across
+        # rust-toolchain.toml (1.89.0) and reproducible-verify.yml.
         run: |
           pip install ziglang
           cargo install cargo-zigbuild --version '^0.21' --locked
@@ -221,7 +220,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
-          toolchain: "1.87.0"
+          toolchain: "1.89.0"
       - name: Install cargo-cyclonedx
         run: cargo install cargo-cyclonedx --locked
       - name: Generate CycloneDX SBOM

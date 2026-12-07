@@ -26,9 +26,8 @@ dirs-next         = { workspace = true }
 walkdir           = { workspace = true }
 futures           = { workspace = true }
 figlet-rs         = "0.2"
-# Text-only clipboard. The default `image-data` feature drags in the
-# `image` crate, which currently requires rustc 1.88+ — pinned out so the
-# workspace MSRV (1.87) and CI runner stay green.
+# Text-only clipboard. Keep `image-data` disabled to avoid dragging in
+# heavy image codecs that SanitAI never uses.
 arboard           = { version = "3", default-features = false }
 
 [dev-dependencies]

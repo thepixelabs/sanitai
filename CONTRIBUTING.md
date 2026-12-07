@@ -12,7 +12,7 @@ cargo build --workspace
 cargo test --workspace --locked
 ```
 
-Requires Rust **1.87.0+** (pinned in [`rust-toolchain.toml`](rust-toolchain.toml)).
+Requires Rust **1.89.0+** (pinned in [`rust-toolchain.toml`](rust-toolchain.toml)).
 
 ## Development workflow
 

@@ -179,7 +179,17 @@ fn parse_zip(
             continue;
         }
 
-        let entry_name = entry.name().to_owned();
+        let entry_name = match entry.name() {
+            Ok(name) => name.into_owned(),
+            Err(e) => {
+                out.push(Err(CoreError::Parse {
+                    parser: "archive.zip",
+                    offset: idx as u64,
+                    source: Box::new(e),
+                }));
+                continue;
+            }
+        };
         let entry_path = Path::new(&entry_name);
         if is_skipped_binary_ext(entry_path) {
             continue;

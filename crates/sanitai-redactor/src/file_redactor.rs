@@ -485,7 +485,10 @@ fn redact_zip(raw: &[u8], pairs: &[(&str, &str)]) -> Result<(Vec<u8>, usize), Re
         let mut entry = archive
             .by_index(i)
             .map_err(|e| RedactError::Zip(e.to_string()))?;
-        let name = entry.name().to_string();
+        let name = entry
+            .name()
+            .map_err(|e| RedactError::Zip(e.to_string()))?
+            .into_owned();
         let mut opts = SimpleFileOptions::default().compression_method(entry.compression());
         if let Some(dt) = entry.last_modified() {
             opts = opts.last_modified_time(dt);
