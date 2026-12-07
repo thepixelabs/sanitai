@@ -1,26 +1,30 @@
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     widgets::Widget,
 };
-use sanitai_core::config::RedactMode;
+use sanitai_core::{config::RedactMode, finding::Confidence};
+use sanitai_detectors::{list_builtin_rules, RuleInfo};
 
-use crate::menu::{COLOR_BG, COLOR_FG, COLOR_FOCUS, COLOR_MUTED, COLOR_SAFE, COLOR_WARN};
+use crate::menu::{
+    COLOR_BG, COLOR_DANGER, COLOR_FG, COLOR_FOCUS, COLOR_MUTED, COLOR_SAFE, COLOR_WARN,
+};
+use crate::text::{clip_str, display_width, fixed_width, wrap_text};
+
+const COLOR_LOW: Color = Color::Indexed(228);
 
 // ---------------------------------------------------------------------------
-// AppSettings — the persisted config state (owned by App)
+// AppSettings — persisted config state (owned by App)
 // ---------------------------------------------------------------------------
 
 #[derive(Clone)]
 pub struct AppSettings {
     /// When true, the Results detail pane shows the literal credential value
-    /// (`Finding.matched_raw`). Default false — the value never appears
-    /// anywhere in the UI unless the user has explicitly opted in.
+    /// (`Finding.matched_raw`). Default false — loaded from `tui.reveal_secrets`.
     pub reveal_secrets: bool,
     /// Redaction strategy used by the Redact screen and the Results-screen
-    /// `R` shortcut. Mirrors the CLI's `--mode` flag so all three entry
-    /// points (CLI redact, Redact screen, R-from-Results) behave the same.
+    /// `R` shortcut. Loaded from `redact.mode`.
     pub redact_mode: RedactMode,
 }
 
@@ -48,19 +52,27 @@ pub enum SettingsTab {
 // SettingsScreen
 // ---------------------------------------------------------------------------
 
-/// Number of items in the General tab. Two today: reveal-secrets toggle
-/// and the redact-mode cycle. If you add a row to `render_general` you
-/// must bump this constant or the keyboard cursor won't reach it.
+/// Number of items in the General tab (reveal_secrets, redact_mode).
 const GENERAL_ITEM_COUNT: usize = 2;
 
 pub struct SettingsScreen {
     pub settings: AppSettings,
     pub active_tab: SettingsTab,
     pub general_cursor: usize,
-    /// `policy.ignore_patterns` as currently persisted (mirrors the config
-    /// file; App keeps its own copy for the scan runner).
+    /// Status message under the General items (e.g. "Saved to …").
+    pub general_status: String,
+    /// Live built-in detector rule inventory.
+    pub rules: Vec<RuleInfo>,
+    /// Allowlist from `scan.detectors` (empty = all enabled unless disabled).
+    pub enabled_detectors: Vec<String>,
+    /// Denylist from `policy.disable_detectors`.
+    pub disabled_detectors: Vec<String>,
+    pub rules_cursor: usize,
+    pub rules_scroll: usize,
+    /// `policy.ignore_patterns` as currently persisted.
     pub ignore_patterns: Vec<String>,
     pub ignore_cursor: usize,
+    pub ignore_scroll: usize,
     /// `Some` while the user is typing a new pattern on the Ignore tab.
     pub ignore_input: Option<String>,
     /// One-line status under the list ("saved to …", "invalid pattern …").
@@ -69,19 +81,46 @@ pub struct SettingsScreen {
 
 impl SettingsScreen {
     pub fn new(settings: AppSettings) -> Self {
-        Self::with_ignore_patterns(settings, Vec::new())
+        Self::with_config(settings, Vec::new(), Vec::new(), Vec::new())
     }
 
     pub fn with_ignore_patterns(settings: AppSettings, ignore_patterns: Vec<String>) -> Self {
+        Self::with_config(settings, ignore_patterns, Vec::new(), Vec::new())
+    }
+
+    pub fn with_config(
+        settings: AppSettings,
+        ignore_patterns: Vec<String>,
+        enabled_detectors: Vec<String>,
+        disabled_detectors: Vec<String>,
+    ) -> Self {
         Self {
             settings,
             active_tab: SettingsTab::General,
             general_cursor: 0,
+            general_status: String::new(),
+            rules: list_builtin_rules(),
+            enabled_detectors,
+            disabled_detectors,
+            rules_cursor: 0,
+            rules_scroll: 0,
             ignore_patterns,
             ignore_cursor: 0,
+            ignore_scroll: 0,
             ignore_input: None,
             ignore_status: String::new(),
         }
+    }
+
+    /// True if a built-in rule is active under current config (`scan.detectors` + `policy.disable_detectors`).
+    pub fn is_rule_enabled(&self, id: &str) -> bool {
+        if self.disabled_detectors.iter().any(|d| d == id) {
+            return false;
+        }
+        if !self.enabled_detectors.is_empty() {
+            return self.enabled_detectors.iter().any(|e| e == id);
+        }
+        true
     }
 
     // ----- Ignore tab -----------------------------------------------------
@@ -167,42 +206,63 @@ impl SettingsScreen {
     }
 
     pub fn move_down(&mut self) {
-        if self.active_tab == SettingsTab::Ignore {
-            if self.ignore_cursor + 1 < self.ignore_patterns.len() {
-                self.ignore_cursor += 1;
+        match self.active_tab {
+            SettingsTab::General => {
+                if GENERAL_ITEM_COUNT > 0 {
+                    self.general_cursor = (self.general_cursor + 1) % GENERAL_ITEM_COUNT;
+                }
             }
-            return;
-        }
-        if self.active_tab == SettingsTab::General && GENERAL_ITEM_COUNT > 0 {
-            self.general_cursor = (self.general_cursor + 1) % GENERAL_ITEM_COUNT;
+            SettingsTab::Rules => {
+                if self.rules_cursor + 1 < self.rules.len() {
+                    self.rules_cursor += 1;
+                }
+            }
+            SettingsTab::Ignore => {
+                if self.ignore_cursor + 1 < self.ignore_patterns.len() {
+                    self.ignore_cursor += 1;
+                }
+            }
         }
     }
 
     pub fn move_up(&mut self) {
-        if self.active_tab == SettingsTab::Ignore {
-            self.ignore_cursor = self.ignore_cursor.saturating_sub(1);
-            return;
-        }
-        if self.active_tab == SettingsTab::General && GENERAL_ITEM_COUNT > 0 {
-            self.general_cursor = if self.general_cursor == 0 {
-                GENERAL_ITEM_COUNT - 1
-            } else {
-                self.general_cursor - 1
-            };
+        match self.active_tab {
+            SettingsTab::General => {
+                if GENERAL_ITEM_COUNT > 0 {
+                    self.general_cursor = if self.general_cursor == 0 {
+                        GENERAL_ITEM_COUNT - 1
+                    } else {
+                        self.general_cursor - 1
+                    };
+                }
+            }
+            SettingsTab::Rules => {
+                self.rules_cursor = self.rules_cursor.saturating_sub(1);
+            }
+            SettingsTab::Ignore => {
+                self.ignore_cursor = self.ignore_cursor.saturating_sub(1);
+            }
         }
     }
 
     /// Activate the currently-selected General item. Boolean toggles flip;
-    /// the redact-mode item cycles through the four `RedactMode` variants
-    /// in the order `Mask → Hash → Partial → VaultRef → Mask`.
-    pub fn toggle_selected(&mut self) {
+    /// the redact-mode item cycles through all five `RedactMode` variants
+    /// in order `Mask → MaskWithType → Hash → Partial → VaultRef → Mask`.
+    /// Returns `true` when a General setting changed.
+    pub fn toggle_selected(&mut self) -> bool {
         if self.active_tab != SettingsTab::General {
-            return;
+            return false;
         }
         match self.general_cursor {
-            0 => self.settings.reveal_secrets = !self.settings.reveal_secrets,
-            1 => self.settings.redact_mode = cycle_redact_mode(&self.settings.redact_mode),
-            _ => {}
+            0 => {
+                self.settings.reveal_secrets = !self.settings.reveal_secrets;
+                true
+            }
+            1 => {
+                self.settings.redact_mode = cycle_redact_mode(&self.settings.redact_mode);
+                true
+            }
+            _ => false,
         }
     }
 }
@@ -210,7 +270,8 @@ impl SettingsScreen {
 /// Pure helper so the cycle order is unit-testable without a SettingsScreen.
 fn cycle_redact_mode(current: &RedactMode) -> RedactMode {
     match current {
-        RedactMode::Mask => RedactMode::Hash,
+        RedactMode::Mask => RedactMode::MaskWithType,
+        RedactMode::MaskWithType => RedactMode::Hash,
         RedactMode::Hash => RedactMode::Partial,
         RedactMode::Partial => RedactMode::VaultRef,
         RedactMode::VaultRef => RedactMode::Mask,
@@ -220,6 +281,7 @@ fn cycle_redact_mode(current: &RedactMode) -> RedactMode {
 fn redact_mode_label(mode: &RedactMode) -> &'static str {
     match mode {
         RedactMode::Mask => "Mask",
+        RedactMode::MaskWithType => "MaskWithType",
         RedactMode::Hash => "Hash",
         RedactMode::Partial => "Partial",
         RedactMode::VaultRef => "VaultRef",
@@ -234,7 +296,7 @@ impl Widget for &mut SettingsScreen {
     fn render(self, area: Rect, buf: &mut Buffer) {
         buf.set_style(area, Style::default().bg(COLOR_BG));
 
-        if area.height == 0 {
+        if area.height == 0 || area.width == 0 {
             return;
         }
 
@@ -245,7 +307,7 @@ impl Widget for &mut SettingsScreen {
             buf.set_string(
                 area.left(),
                 row,
-                "  Settings",
+                clip_str("  Settings", area.width as usize),
                 Style::default()
                     .fg(COLOR_FOCUS)
                     .add_modifier(Modifier::BOLD),
@@ -255,33 +317,24 @@ impl Widget for &mut SettingsScreen {
 
         // Tab bar.
         if row < area.bottom() {
-            let general_style = if self.active_tab == SettingsTab::General {
-                Style::default()
-                    .fg(COLOR_FOCUS)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(COLOR_MUTED)
-            };
-            let rules_style = if self.active_tab == SettingsTab::Rules {
-                Style::default()
-                    .fg(COLOR_FOCUS)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(COLOR_MUTED)
-            };
+            let general_style = tab_style(self.active_tab == SettingsTab::General);
+            let rules_style = tab_style(self.active_tab == SettingsTab::Rules);
+            let ignore_style = tab_style(self.active_tab == SettingsTab::Ignore);
 
-            let ignore_style = if self.active_tab == SettingsTab::Ignore {
-                Style::default()
-                    .fg(COLOR_FOCUS)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(COLOR_MUTED)
-            };
-
-            let x = area.left() + 2;
-            buf.set_string(x, row, "[ General ]", general_style);
-            buf.set_string(x + 13, row, "[ Rules ]", rules_style);
-            buf.set_string(x + 24, row, "[ Ignore ]", ignore_style);
+            let mut x = area.left().saturating_add(2);
+            let right = area.right();
+            for (label, style) in [
+                ("[ General ]", general_style),
+                ("  [ Rules ]", rules_style),
+                ("  [ Ignore ]", ignore_style),
+            ] {
+                if x >= right {
+                    break;
+                }
+                let clipped = clip_str(label, (right - x) as usize);
+                buf.set_string(x, row, clipped, style);
+                x = x.saturating_add(display_width(clipped) as u16);
+            }
             row += 1;
         }
 
@@ -297,10 +350,10 @@ impl Widget for &mut SettingsScreen {
 
         match self.active_tab {
             SettingsTab::General => {
-                render_general(self, area.left(), row, content_bottom, buf);
+                render_general(self, area, row, content_bottom, buf);
             }
             SettingsTab::Rules => {
-                render_rules(area.left(), row, content_bottom, buf);
+                render_rules(self, area, row, content_bottom, buf);
             }
             SettingsTab::Ignore => {
                 render_ignore(self, area, row, content_bottom, buf);
@@ -312,34 +365,45 @@ impl Widget for &mut SettingsScreen {
             let hints = match (self.active_tab, self.is_typing()) {
                 (SettingsTab::Ignore, true) => "  Enter save  \u{00b7}  Esc cancel",
                 (SettingsTab::Ignore, false) => {
-                    "  Tab switch tabs  \u{00b7}  j/k navigate  \u{00b7}  a add  \u{00b7}  d delete  \u{00b7}  q back"
+                    "  Tab switch tabs  \u{00b7}  j/k scroll  \u{00b7}  a add  \u{00b7}  d delete  \u{00b7}  q back"
                 }
-                _ => "  Tab switch tabs  \u{00b7}  j/k navigate  \u{00b7}  Space toggle  \u{00b7}  q back",
+                (SettingsTab::Rules, _) => {
+                    "  Tab switch tabs  \u{00b7}  j/k scroll rules  \u{00b7}  q back"
+                }
+                (SettingsTab::General, _) => {
+                    "  Tab switch tabs  \u{00b7}  j/k navigate  \u{00b7}  Space/Enter toggle  \u{00b7}  q back"
+                }
             };
             buf.set_string(
                 area.left(),
                 footer_row,
-                hints,
+                clip_str(hints, area.width as usize),
                 Style::default().fg(COLOR_MUTED),
             );
         }
     }
 }
 
-fn render_general(screen: &SettingsScreen, left: u16, top: u16, bottom: u16, buf: &mut Buffer) {
+fn tab_style(active: bool) -> Style {
+    if active {
+        Style::default()
+            .fg(COLOR_FOCUS)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(COLOR_MUTED)
+    }
+}
+
+fn render_general(screen: &SettingsScreen, area: Rect, top: u16, bottom: u16, buf: &mut Buffer) {
     if top >= bottom {
         return;
     }
 
-    // Two items today. Item 0 is a boolean toggle (renders [on]/[off]).
-    // Item 1 is the redact-mode cycle (renders [<mode>]). The shared
-    // rendering loop draws prefix → label → value → help line below.
     let mut row = top;
 
-    // Item 0 — Reveal secret values
     row = render_general_item(
         buf,
-        left,
+        area,
         row,
         bottom,
         screen.general_cursor == 0,
@@ -354,43 +418,49 @@ fn render_general(screen: &SettingsScreen, left: u16, top: u16, bottom: u16, buf
         } else {
             COLOR_SAFE
         },
-        "Shows the literal credential in the finding detail pane. \
-         Off by default \u{2014} keep off when sharing your screen.",
+        "Shows the literal credential in the finding detail pane (also toggleable with v on Results). Off by default.",
     );
 
     if row >= bottom {
         return;
     }
 
-    // Item 1 — Redaction mode
     let mode_label = redact_mode_label(&screen.settings.redact_mode);
-    let _ = render_general_item(
+    row = render_general_item(
         buf,
-        left,
+        area,
         row,
         bottom,
         screen.general_cursor == 1,
         "Redaction mode",
         &format!("[{mode_label}]"),
         COLOR_FOCUS,
-        "Mask = ***, Hash = SHA-256 prefix, Partial = first/last 4 chars, \
-         VaultRef = ${VAULT:fp} placeholder.",
+        "Mask = [REDACTED], MaskWithType = [DETECTOR_ID], Hash = [sha256:xxxxxxxx], Partial = first 6 chars + [REDACTED], VaultRef = ${VAULT:detector_N}",
     );
+
+    if !screen.general_status.is_empty() && row < bottom {
+        let x = area.left().saturating_add(4);
+        let avail = area.right().saturating_sub(x) as usize;
+        buf.set_string(
+            x,
+            row,
+            clip_str(&screen.general_status, avail),
+            Style::default().fg(COLOR_SAFE),
+        );
+    }
 }
 
-/// Render one General-tab item: the cursor prefix, label, value pill, and
-/// a wrapped help line beneath it. Returns the next row (post help line +
-/// blank) so the caller can chain rows without manually tracking offsets.
+/// Render one General-tab item with wrapped, area-clipped help lines.
 #[allow(clippy::too_many_arguments)]
 fn render_general_item(
     buf: &mut Buffer,
-    left: u16,
+    area: Rect,
     top: u16,
     bottom: u16,
     selected: bool,
     label: &str,
     value_str: &str,
-    value_color: ratatui::style::Color,
+    value_color: Color,
     help: &str,
 ) -> u16 {
     if top >= bottom {
@@ -398,46 +468,196 @@ fn render_general_item(
     }
     let prefix = if selected { "\u{25b8} " } else { "  " };
     let prefix_style = Style::default().fg(if selected { COLOR_FOCUS } else { COLOR_FG });
-
     let value_style = Style::default().fg(value_color);
     let label_style = Style::default().fg(COLOR_FG);
-    let x = left + 4;
 
-    buf.set_string(x, top, prefix, prefix_style);
-    buf.set_string(x + 2, top, label, label_style);
-    buf.set_string(x + 2 + label.len() as u16 + 2, top, value_str, value_style);
-
-    let row = top.saturating_add(1);
-    if row >= bottom {
-        return row;
+    let x = area.left().saturating_add(4);
+    let right = area.right();
+    if x >= right {
+        return top.saturating_add(1);
     }
-    buf.set_string(x + 2, row, help, Style::default().fg(COLOR_MUTED));
-    row.saturating_add(2)
-}
 
-fn render_rules(left: u16, top: u16, bottom: u16, buf: &mut Buffer) {
-    let lines = [
-        "  Detector rules will appear here in a future update.",
-        "  All detectors are currently enabled.",
-    ];
-    for (idx, line) in lines.iter().enumerate() {
-        let row = top + idx as u16;
-        if row >= bottom {
+    let mut cx = x;
+    for (text, style) in [
+        (prefix, prefix_style),
+        (label, label_style),
+        ("  ", label_style),
+        (value_str, value_style),
+    ] {
+        if cx >= right {
             break;
         }
-        buf.set_string(left, row, line, Style::default().fg(COLOR_MUTED));
+        let clipped = clip_str(text, (right - cx) as usize);
+        buf.set_string(cx, top, clipped, style);
+        cx = cx.saturating_add(display_width(clipped) as u16);
+    }
+
+    let mut row = top.saturating_add(1);
+    let help_x = x.saturating_add(2);
+    let help_w = right.saturating_sub(help_x) as usize;
+    if help_w > 0 {
+        for line in wrap_text(help, help_w) {
+            if row >= bottom {
+                return row;
+            }
+            buf.set_string(
+                help_x,
+                row,
+                clip_str(&line, help_w),
+                Style::default().fg(COLOR_MUTED),
+            );
+            row = row.saturating_add(1);
+        }
+    }
+    row.saturating_add(1)
+}
+
+fn render_rules(screen: &mut SettingsScreen, area: Rect, top: u16, bottom: u16, buf: &mut Buffer) {
+    if top >= bottom || area.width == 0 {
+        return;
+    }
+
+    let left = area.left();
+    let width = area.width as usize;
+    let total = screen.rules.len();
+    let enabled = screen
+        .rules
+        .iter()
+        .filter(|r| screen.is_rule_enabled(r.id))
+        .count();
+
+    let header = format!(
+        "  Built-in detectors ({total} total \u{00b7} {enabled} enabled \u{00b7} configure via policy.disable_detectors)"
+    );
+    buf.set_string(
+        left,
+        top,
+        clip_str(&header, width),
+        Style::default().fg(COLOR_MUTED),
+    );
+
+    let list_top = top.saturating_add(1);
+    if list_top >= bottom {
+        return;
+    }
+
+    // Reserve 1 bottom line for the selected rule's rationale when room allows.
+    let show_rationale = bottom.saturating_sub(list_top) >= 4;
+    let list_bottom = if show_rationale {
+        bottom.saturating_sub(1)
+    } else {
+        bottom
+    };
+    let visible_rows = list_bottom.saturating_sub(list_top) as usize;
+
+    if visible_rows == 0 || screen.rules.is_empty() {
+        return;
+    }
+
+    let cursor = screen
+        .rules_cursor
+        .min(screen.rules.len().saturating_sub(1));
+    screen.rules_cursor = cursor;
+    if cursor < screen.rules_scroll {
+        screen.rules_scroll = cursor;
+    } else if cursor >= screen.rules_scroll + visible_rows {
+        screen.rules_scroll = cursor + 1 - visible_rows;
+    }
+
+    for (offset, rule) in screen
+        .rules
+        .iter()
+        .skip(screen.rules_scroll)
+        .take(visible_rows)
+        .enumerate()
+    {
+        let idx = screen.rules_scroll + offset;
+        let is_selected = idx == cursor;
+        let is_on = screen.is_rule_enabled(rule.id);
+        let y = list_top.saturating_add(offset as u16);
+
+        let mut x = left;
+        let right = area.right();
+        macro_rules! put {
+            ($text:expr, $style:expr) => {{
+                let s: &str = $text;
+                if x < right {
+                    let clipped = clip_str(s, (right - x) as usize);
+                    buf.set_string(x, y, clipped, $style);
+                    #[allow(unused_assignments)]
+                    {
+                        x = x.saturating_add(display_width(clipped) as u16);
+                    }
+                }
+            }};
+        }
+
+        if is_selected {
+            put!(" \u{25b8} ", Style::default().fg(COLOR_FOCUS));
+        } else {
+            put!("   ", Style::default().fg(COLOR_MUTED));
+        }
+
+        if is_on {
+            put!("[on ] ", Style::default().fg(COLOR_SAFE));
+        } else {
+            put!("[off] ", Style::default().fg(COLOR_DANGER));
+        }
+
+        let (conf_lbl, conf_style) = match rule.confidence {
+            Confidence::High => (
+                "HIGH ",
+                Style::default()
+                    .fg(COLOR_DANGER)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Confidence::Medium => ("MED  ", Style::default().fg(COLOR_WARN)),
+            Confidence::Low => ("LOW  ", Style::default().fg(COLOR_LOW)),
+        };
+        put!(
+            conf_lbl,
+            if is_on {
+                conf_style
+            } else {
+                Style::default().fg(COLOR_MUTED)
+            }
+        );
+
+        let id_style = if !is_on {
+            Style::default().fg(COLOR_MUTED)
+        } else if is_selected {
+            Style::default()
+                .fg(COLOR_FOCUS)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(COLOR_FG)
+        };
+        put!(&fixed_width(rule.id, 30), id_style);
+        put!(" ", Style::default().fg(COLOR_MUTED));
+        put!(rule.display_name, Style::default().fg(COLOR_MUTED));
+    }
+
+    if show_rationale {
+        if let Some(sel) = screen.rules.get(cursor) {
+            let rat_line = format!("  Why: {}", sel.rationale);
+            buf.set_string(
+                left,
+                list_bottom,
+                clip_str(&rat_line, width),
+                Style::default().fg(COLOR_MUTED),
+            );
+        }
     }
 }
 
-/// The Ignore tab: the persisted `policy.ignore_patterns`, a cursor, and an
-/// optional input line while adding.
-fn render_ignore(screen: &SettingsScreen, area: Rect, top: u16, bottom: u16, buf: &mut Buffer) {
+/// The Ignore tab: persisted `policy.ignore_patterns` with viewport scrolling
+/// and an inline input row while adding.
+fn render_ignore(screen: &mut SettingsScreen, area: Rect, top: u16, bottom: u16, buf: &mut Buffer) {
     let left = area.left();
     let width = area.width as usize;
     let mut row = top;
     let put = |buf: &mut Buffer, row: u16, text: &str, style: Style| {
-        let clipped: String = text.chars().take(width).collect();
-        buf.set_string(left, row, clipped, style);
+        buf.set_string(left, row, clip_str(text, width), style);
     };
     if row >= bottom {
         return;
@@ -464,7 +684,15 @@ fn render_ignore(screen: &SettingsScreen, area: Rect, top: u16, bottom: u16, buf
     if row < bottom {
         row += 1; // spacer
     }
-    if screen.ignore_patterns.is_empty() && screen.ignore_input.is_none() && row < bottom {
+
+    // Reserve space at the bottom for input row and/or status line.
+    let reserve_input = u16::from(screen.ignore_input.is_some());
+    let reserve_status = u16::from(!screen.ignore_status.is_empty());
+    let list_bottom = bottom
+        .saturating_sub(reserve_input)
+        .saturating_sub(reserve_status);
+
+    if screen.ignore_patterns.is_empty() && screen.ignore_input.is_none() && row < list_bottom {
         put(
             buf,
             row,
@@ -472,42 +700,62 @@ fn render_ignore(screen: &SettingsScreen, area: Rect, top: u16, bottom: u16, buf
             Style::default().fg(COLOR_MUTED),
         );
         row += 1;
-    }
-    for (idx, pattern) in screen.ignore_patterns.iter().enumerate() {
-        if row >= bottom {
-            break;
+    } else if !screen.ignore_patterns.is_empty() && row < list_bottom {
+        let visible_rows = list_bottom.saturating_sub(row) as usize;
+        let cursor = screen
+            .ignore_cursor
+            .min(screen.ignore_patterns.len().saturating_sub(1));
+        screen.ignore_cursor = cursor;
+        if cursor < screen.ignore_scroll {
+            screen.ignore_scroll = cursor;
+        } else if cursor >= screen.ignore_scroll + visible_rows {
+            screen.ignore_scroll = cursor + 1 - visible_rows;
         }
-        let selected = idx == screen.ignore_cursor && !screen.is_typing();
-        let prefix = if selected { " \u{25b8} " } else { "   " };
-        let style = if selected {
-            Style::default()
-                .fg(COLOR_FOCUS)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(COLOR_FG)
-        };
-        put(buf, row, &format!("{prefix}{pattern}"), style);
-        row += 1;
-    }
-    if let Some(input) = &screen.ignore_input {
-        if row < bottom {
-            put(
-                buf,
-                row,
-                &format!(" + {input}\u{2588}"),
-                Style::default().fg(COLOR_WARN).add_modifier(Modifier::BOLD),
-            );
+
+        for (offset, pattern) in screen
+            .ignore_patterns
+            .iter()
+            .skip(screen.ignore_scroll)
+            .take(visible_rows)
+            .enumerate()
+        {
+            let idx = screen.ignore_scroll + offset;
+            let selected = idx == cursor && !screen.is_typing();
+            let prefix = if selected { " \u{25b8} " } else { "   " };
+            let style = if selected {
+                Style::default()
+                    .fg(COLOR_FOCUS)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(COLOR_FG)
+            };
+            put(buf, row, &format!("{prefix}{pattern}"), style);
             row += 1;
         }
     }
-    if !screen.ignore_status.is_empty() && row + 1 < bottom {
-        row += 1;
-        put(
-            buf,
-            row,
-            &format!("  {}", screen.ignore_status),
-            Style::default().fg(COLOR_SAFE),
-        );
+
+    if let Some(input) = &screen.ignore_input {
+        let input_row = row.min(bottom.saturating_sub(reserve_status.saturating_add(1)));
+        if input_row < bottom {
+            put(
+                buf,
+                input_row,
+                &format!(" + {input}\u{2588}"),
+                Style::default().fg(COLOR_WARN).add_modifier(Modifier::BOLD),
+            );
+            row = input_row.saturating_add(1);
+        }
+    }
+    if !screen.ignore_status.is_empty() && row < bottom {
+        let status_row = bottom.saturating_sub(1).max(row);
+        if status_row < bottom {
+            put(
+                buf,
+                status_row,
+                &format!("  {}", screen.ignore_status),
+                Style::default().fg(COLOR_SAFE),
+            );
+        }
     }
 }
 
@@ -519,18 +767,15 @@ fn render_ignore(screen: &SettingsScreen, area: Rect, top: u16, bottom: u16, buf
 mod tests {
     use super::*;
 
-    /// Pressing space on the redact_mode item must cycle through all four
-    /// modes in the documented order, then loop back to Mask. This is the
-    /// only mechanism the user has to change the mode in the TUI, so the
-    /// cycle order is part of the public contract.
     #[test]
-    fn space_on_redact_mode_cycles_through_all_four() {
+    fn space_on_redact_mode_cycles_through_all_five() {
         let mut s = SettingsScreen::new(AppSettings::default());
-        // Move cursor to item 1 (redact_mode).
         s.move_down();
         assert_eq!(s.general_cursor, 1);
 
         assert!(matches!(s.settings.redact_mode, RedactMode::Mask));
+        s.toggle_selected();
+        assert!(matches!(s.settings.redact_mode, RedactMode::MaskWithType));
         s.toggle_selected();
         assert!(matches!(s.settings.redact_mode, RedactMode::Hash));
         s.toggle_selected();
@@ -544,31 +789,22 @@ mod tests {
         );
     }
 
-    /// Pressing space on item 0 still toggles `reveal_secrets`, and does
-    /// NOT touch `redact_mode`. (Regression guard: easy to wire up the
-    /// new item in a way that fires on both indices.)
     #[test]
     fn space_on_reveal_secrets_only_toggles_that_field() {
         let mut s = SettingsScreen::new(AppSettings::default());
         assert_eq!(s.general_cursor, 0);
         assert!(!s.settings.reveal_secrets);
-        let mode_before = s.settings.redact_mode.clone();
+        let mode_before = s.settings.redact_mode;
 
         s.toggle_selected();
         assert!(s.settings.reveal_secrets);
-        assert_eq!(
-            s.settings.redact_mode, mode_before,
-            "redact_mode must not change when toggling reveal_secrets"
-        );
+        assert_eq!(s.settings.redact_mode, mode_before);
 
         s.toggle_selected();
         assert!(!s.settings.reveal_secrets);
         assert_eq!(s.settings.redact_mode, mode_before);
     }
 
-    /// j/k cursor navigation must reach both items (cursor 0 and cursor 1)
-    /// and wrap correctly. With only one item the previous code accidentally
-    /// no-op'd `move_down`; we want to be sure two items work as expected.
     #[test]
     fn cursor_navigation_reaches_both_items() {
         let mut s = SettingsScreen::new(AppSettings::default());
@@ -576,36 +812,71 @@ mod tests {
         s.move_down();
         assert_eq!(s.general_cursor, 1);
         s.move_down();
-        assert_eq!(s.general_cursor, 0, "wraps back to 0 after 1");
+        assert_eq!(s.general_cursor, 0);
         s.move_up();
-        assert_eq!(s.general_cursor, 1, "wraps backward from 0 to 1");
+        assert_eq!(s.general_cursor, 1);
     }
 
     #[test]
     fn cycle_redact_mode_helper_is_pure() {
-        assert!(matches!(
+        assert_eq!(
             cycle_redact_mode(&RedactMode::Mask),
+            RedactMode::MaskWithType
+        );
+        assert_eq!(
+            cycle_redact_mode(&RedactMode::MaskWithType),
             RedactMode::Hash
-        ));
-        assert!(matches!(
-            cycle_redact_mode(&RedactMode::Hash),
-            RedactMode::Partial
-        ));
-        assert!(matches!(
+        );
+        assert_eq!(cycle_redact_mode(&RedactMode::Hash), RedactMode::Partial);
+        assert_eq!(
             cycle_redact_mode(&RedactMode::Partial),
             RedactMode::VaultRef
-        ));
-        assert!(matches!(
-            cycle_redact_mode(&RedactMode::VaultRef),
-            RedactMode::Mask
-        ));
+        );
+        assert_eq!(cycle_redact_mode(&RedactMode::VaultRef), RedactMode::Mask);
     }
 
     #[test]
     fn redact_mode_labels_match_user_facing_names() {
         assert_eq!(redact_mode_label(&RedactMode::Mask), "Mask");
+        assert_eq!(redact_mode_label(&RedactMode::MaskWithType), "MaskWithType");
         assert_eq!(redact_mode_label(&RedactMode::Hash), "Hash");
         assert_eq!(redact_mode_label(&RedactMode::Partial), "Partial");
         assert_eq!(redact_mode_label(&RedactMode::VaultRef), "VaultRef");
+    }
+
+    #[test]
+    fn rules_tab_lists_live_builtin_rules_and_scrolls() {
+        let mut s = SettingsScreen::with_config(
+            AppSettings::default(),
+            vec![],
+            vec![],
+            vec!["aws_access_key_id".to_owned()],
+        );
+        assert!(!s.rules.is_empty(), "must load built-in detector rules");
+        assert!(!s.is_rule_enabled("aws_access_key_id"));
+        s.active_tab = SettingsTab::Rules;
+        for _ in 0..15 {
+            s.move_down();
+        }
+        assert!(s.rules_cursor > 0);
+
+        let area = Rect::new(0, 0, 90, 12);
+        let mut buf = Buffer::empty(area);
+        s.render(area, &mut buf);
+        assert!(s.rules_scroll > 0);
+    }
+
+    #[test]
+    fn ignore_tab_scrolls_when_many_patterns() {
+        let patterns: Vec<String> = (0..25).map(|i| format!("*/proj-{i}/*")).collect();
+        let mut s = SettingsScreen::with_ignore_patterns(AppSettings::default(), patterns);
+        s.active_tab = SettingsTab::Ignore;
+        for _ in 0..20 {
+            s.move_down();
+        }
+        let area = Rect::new(0, 0, 80, 12);
+        let mut buf = Buffer::empty(area);
+        s.render(area, &mut buf);
+        assert!(s.ignore_scroll > 0);
     }
 }

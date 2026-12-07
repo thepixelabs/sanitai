@@ -23,7 +23,8 @@ pub use chunk::{Chunk, ChunkerConfig, DetectorScratch, OffsetMap};
 pub use chunker::{chunk_turn, ChunkIter};
 pub use error::CoreError;
 pub use finding::{
-    mask_secret, Confidence, ContextClass, Finding, FindingGroup, SpanKind, TransformChain,
+    compute_multi_redacted_excerpt, intern_detector_id, mask_secret, Confidence, ContextClass,
+    Finding, FindingGroup, SpanKind, TransformChain,
 };
 pub use traits::{Category, ConversationParser, Detector, ReadSeek, Reconciler};
 pub use turn::{Role, SourceKind, Turn, TurnMeta};

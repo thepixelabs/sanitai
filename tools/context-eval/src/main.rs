@@ -127,10 +127,14 @@ fn main() -> Result<()> {
             file_path.as_ref(),
             entry.finding_turn_idx,
         );
+        let byte_range = turns
+            .get(entry.finding_turn_idx)
+            .and_then(|t| t.content.find(matched).map(|s| s..s + matched.len()))
+            .unwrap_or(0..matched.len());
         let finding = Finding {
             turn_id: (file_path, entry.finding_turn_idx),
             detector_id: "corpus_eval",
-            byte_range: 0..matched.len(),
+            byte_range,
             matched_raw: matched.to_owned(),
             transform: TransformChain::default(),
             confidence: Confidence::High,

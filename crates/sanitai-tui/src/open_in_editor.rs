@@ -16,8 +16,9 @@
 //!        - Linux:   `xdg-open <file>`
 //!        - Windows: `cmd /c start "" <file>`
 //!
-//! For known editors we append a line-jump argument: `:LINE` for the VS
-//! Code / Sublime / cursor family, `+LINE` for vim/nano.
+//! For known editors we append a line-jump argument: `-g FILE:LINE` for the
+//! VS Code / Cursor family, `FILE:LINE` for Sublime / Helix, `+LINE FILE` for
+//! vim/nano/emacs.
 //!
 //! The returned vector is the full argv ready for `Command::new(argv[0])`
 //! with `argv[1..]` as args. Tests build the vector and assert on its
@@ -156,6 +157,40 @@ fn is_executable(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+fn normalize_bin_basename(bin: &str) -> String {
+    let base = Path::new(bin)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(bin)
+        .to_lowercase();
+    base.strip_suffix(".exe")
+        .or_else(|| base.strip_suffix(".cmd"))
+        .or_else(|| base.strip_suffix(".bat"))
+        .map(str::to_owned)
+        .unwrap_or(base)
+}
+
+/// True when `argv[0]` is a terminal-based editor that requires suspending
+/// raw mode and leaving the alternate screen before running synchronously.
+pub fn is_terminal_editor(argv: &[String]) -> bool {
+    let Some(bin) = argv.first() else {
+        return false;
+    };
+    matches!(
+        normalize_bin_basename(bin).as_str(),
+        "vim" | "nvim" | "vi" | "view" | "nano" | "helix" | "hx" | "emacs"
+    )
+}
+
+/// True when `path` is a binary SQLite database that should not be opened in
+/// a plain text editor.
+pub fn is_binary_db_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .is_some_and(|ext| matches!(ext.as_str(), "vscdb" | "db" | "sqlite" | "sqlite3"))
+}
+
 /// Tokenise the editor command and append a line-jump arg appropriate for
 /// the editor family. We deliberately do **not** support quoted arguments
 /// or shell metacharacters in `$VISUAL` / `$EDITOR` — splitting on
@@ -168,51 +203,49 @@ fn build_argv(cmd: &str, file: &Path, line: usize) -> Vec<String> {
         return vec![file.display().to_string()];
     }
 
-    let bin = parts[0].clone();
-    let bin_basename = Path::new(&bin)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(bin.as_str())
-        .to_lowercase();
-    // Strip a trailing `.exe` / `.cmd` / `.bat` so the basename matches
-    // our family table on Windows too.
-    let bin_basename = bin_basename
-        .strip_suffix(".exe")
-        .or_else(|| bin_basename.strip_suffix(".cmd"))
-        .or_else(|| bin_basename.strip_suffix(".bat"))
-        .map(|s| s.to_owned())
-        .unwrap_or(bin_basename);
+    let bin_basename = normalize_bin_basename(&parts[0]);
     let line_arg = line_jump_arg(&bin_basename, line);
     let file_str = file.display().to_string();
-    let target = match line_arg {
-        Some(LineJump::Vim(arg)) => {
-            // vim wants `+LINE` BEFORE the file argument.
+    match line_arg {
+        Some(LineJump::PlusBeforeFile(arg)) => {
             parts.push(arg);
             parts.push(file_str);
-            return parts;
         }
-        Some(LineJump::Suffix(suffix)) => format!("{}{}", file_str, suffix),
-        None => file_str,
-    };
-    parts.push(target);
+        Some(LineJump::GotoSuffix(suffix)) => {
+            if !parts.iter().any(|p| p == "-g" || p == "--goto") {
+                parts.push("-g".to_owned());
+            }
+            parts.push(format!("{file_str}{suffix}"));
+        }
+        Some(LineJump::Suffix(suffix)) => {
+            parts.push(format!("{file_str}{suffix}"));
+        }
+        None => {
+            parts.push(file_str);
+        }
+    }
     parts
 }
 
 enum LineJump {
-    /// `+N` arg pushed onto argv before the file (vim family).
-    Vim(String),
-    /// `:N` (or other) suffix appended to the file path (VS Code family).
+    /// `+N` arg pushed onto argv before the file (vim/nano/emacs family).
+    PlusBeforeFile(String),
+    /// `-g FILE:N` (VS Code / Cursor family — without `-g`, VS Code treats `:N` as part of filename).
+    GotoSuffix(String),
+    /// `FILE:N` suffix without `-g` (Sublime / Helix).
     Suffix(String),
 }
 
 fn line_jump_arg(bin_basename: &str, line: usize) -> Option<LineJump> {
     match bin_basename {
-        // VS Code / Cursor / Sublime — accept FILE:LINE
-        "code" | "code-insiders" | "cursor" | "subl" => Some(LineJump::Suffix(format!(":{line}"))),
-        // Vim family — accept +LINE FILE
-        "vim" | "nvim" | "vi" | "view" => Some(LineJump::Vim(format!("+{line}"))),
-        // nano accepts +LINE
-        "nano" => Some(LineJump::Vim(format!("+{line}"))),
+        // VS Code / Cursor require `-g FILE:LINE` to jump to a line.
+        "code" | "code-insiders" | "cursor" => Some(LineJump::GotoSuffix(format!(":{line}"))),
+        // Sublime / Helix accept FILE:LINE directly.
+        "subl" | "helix" | "hx" => Some(LineJump::Suffix(format!(":{line}"))),
+        // Vim / nano / emacs family accept +LINE FILE.
+        "vim" | "nvim" | "vi" | "view" | "nano" | "emacs" => {
+            Some(LineJump::PlusBeforeFile(format!("+{line}")))
+        }
         _ => None,
     }
 }
@@ -250,7 +283,7 @@ fn platform_default(_file: &Path) -> Option<Vec<String>> {
     None
 }
 
-/// Spawn the resolved argv non-blocking. Errors propagate up so the caller
+/// Spawn a GUI/detached viewer non-blocking. Errors propagate up so the caller
 /// can update the tagline — we deliberately do not crash the TUI.
 pub fn spawn(argv: &[String]) -> std::io::Result<()> {
     if argv.is_empty() {
@@ -269,6 +302,21 @@ pub fn spawn(argv: &[String]) -> std::io::Result<()> {
     cmd.stderr(std::process::Stdio::null());
     cmd.spawn()?;
     Ok(())
+}
+
+/// Run a terminal editor synchronously inheriting stdio. Callers MUST leave
+/// alternate screen and disable raw mode beforehand, then re-enter and redraw
+/// afterward.
+pub fn run_terminal_editor(argv: &[String]) -> std::io::Result<std::process::ExitStatus> {
+    if argv.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "empty argv",
+        ));
+    }
+    std::process::Command::new(&argv[0])
+        .args(&argv[1..])
+        .status()
 }
 
 #[cfg(test)]
@@ -322,9 +370,7 @@ mod tests {
         let res = resolve(&PathBuf::from("/tmp/x.jsonl"), 5, &env, &FakeWhich::empty());
         match res {
             EditorResolution::Spawn(argv) => {
-                assert_eq!(argv[0], "code");
-                // VS Code: FILE:LINE suffix
-                assert_eq!(argv.last().unwrap(), "/tmp/x.jsonl:5");
+                assert_eq!(argv, vec!["code", "-g", "/tmp/x.jsonl:5"]);
             }
             other => panic!("expected Spawn, got {other:?}"),
         }
@@ -388,23 +434,57 @@ mod tests {
         let res = resolve(&PathBuf::from("/tmp/x"), 1, &env, &FakeWhich::empty());
         match res {
             EditorResolution::Spawn(argv) => {
-                assert_eq!(argv[0], "code");
-                assert_eq!(argv[1], "--wait");
-                assert_eq!(argv[2], "/tmp/x:1");
+                assert_eq!(argv, vec!["code", "--wait", "-g", "/tmp/x:1"]);
             }
             other => panic!("expected Spawn, got {other:?}"),
         }
     }
 
     #[test]
-    fn cursor_uses_colon_line() {
+    fn cursor_uses_goto_colon_line() {
         let env = fake(&[("VISUAL", "cursor")]);
         let res = resolve(&PathBuf::from("/tmp/x.md"), 42, &env, &FakeWhich::empty());
         if let EditorResolution::Spawn(argv) = res {
-            assert_eq!(argv.last().unwrap(), "/tmp/x.md:42");
+            assert_eq!(argv, vec!["cursor", "-g", "/tmp/x.md:42"]);
         } else {
             panic!("expected Spawn");
         }
+    }
+
+    #[test]
+    fn is_terminal_editor_identifies_tui_and_gui_editors() {
+        for bin in [
+            "vim",
+            "/usr/bin/nvim",
+            "vi",
+            "view",
+            "nano",
+            "helix",
+            "hx",
+            "emacs",
+        ] {
+            assert!(
+                is_terminal_editor(&[bin.to_owned(), "/tmp/a".to_owned()]),
+                "{bin} must be recognized as a terminal editor"
+            );
+        }
+        for bin in ["code", "code-insiders", "cursor", "subl", "open"] {
+            assert!(
+                !is_terminal_editor(&[bin.to_owned(), "/tmp/a".to_owned()]),
+                "{bin} must NOT be recognized as a terminal editor"
+            );
+        }
+        assert!(!is_terminal_editor(&[]));
+    }
+
+    #[test]
+    fn binary_db_path_detection() {
+        assert!(is_binary_db_path(Path::new("/tmp/state.vscdb")));
+        assert!(is_binary_db_path(Path::new("/tmp/opencode.DB")));
+        assert!(is_binary_db_path(Path::new("/tmp/foo.sqlite")));
+        assert!(is_binary_db_path(Path::new("/tmp/foo.sqlite3")));
+        assert!(!is_binary_db_path(Path::new("/tmp/session.jsonl")));
+        assert!(!is_binary_db_path(Path::new("/tmp/.env")));
     }
 
     #[test]
@@ -424,9 +504,7 @@ mod tests {
         let env = fake(&[("EDITOR", "/usr/local/bin/code")]);
         let res = resolve(&PathBuf::from("/tmp/x"), 7, &env, &FakeWhich::empty());
         if let EditorResolution::Spawn(argv) = res {
-            assert_eq!(argv[0], "/usr/local/bin/code");
-            // basename detection is case-insensitive, picks up "code"
-            assert_eq!(argv.last().unwrap(), "/tmp/x:7");
+            assert_eq!(argv, vec!["/usr/local/bin/code", "-g", "/tmp/x:7"]);
         } else {
             panic!("expected Spawn");
         }
@@ -437,15 +515,14 @@ mod tests {
     #[test]
     fn probe_picks_code_when_only_code_on_path() {
         // No env vars set; only `code` is on PATH. Resolution must land on
-        // the absolute path returned by the fake Whichable, with the line
-        // suffix attached.
+        // the absolute path returned by the fake Whichable, with `-g` and the
+        // line suffix attached.
         let env = fake(&[]);
         let which = FakeWhich::from(&["code"]);
         let res = resolve(&PathBuf::from("/tmp/x.jsonl"), 47, &env, &which);
         match res {
             EditorResolution::Spawn(argv) => {
-                assert_eq!(argv[0], "/usr/bin/code");
-                assert_eq!(argv.last().unwrap(), "/tmp/x.jsonl:47");
+                assert_eq!(argv, vec!["/usr/bin/code", "-g", "/tmp/x.jsonl:47"]);
             }
             other => panic!("expected Spawn, got {other:?}"),
         }
@@ -460,8 +537,7 @@ mod tests {
         let res = resolve(&PathBuf::from("/tmp/x.md"), 12, &env, &which);
         match res {
             EditorResolution::Spawn(argv) => {
-                assert_eq!(argv[0], "/usr/bin/cursor");
-                assert_eq!(argv.last().unwrap(), "/tmp/x.md:12");
+                assert_eq!(argv, vec!["/usr/bin/cursor", "-g", "/tmp/x.md:12"]);
             }
             other => panic!("expected Spawn, got {other:?}"),
         }

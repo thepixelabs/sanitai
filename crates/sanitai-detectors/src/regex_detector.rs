@@ -18,6 +18,11 @@
 //!   hot path aside from the per-finding `String`.
 
 use crate::keyword_filter::KeywordFilter;
+use crate::rules_certs;
+use crate::rules_onepassword;
+use crate::rules_passwords;
+use crate::rules_pci;
+use crate::rules_providers;
 use crate::stopwords;
 use fancy_regex::Regex as FancyRegex;
 use regex::Regex;
@@ -27,7 +32,8 @@ use sanitai_core::{
     traits::{Category, Detector},
 };
 use sha2::{Digest, Sha256};
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 // ---------------------------------------------------------------------------
 // Entropy, Luhn, IBAN helpers
@@ -86,98 +92,127 @@ pub fn luhn_valid(s: &str) -> bool {
 /// an IBAN no matter what mod-97 says — 1 in 97 random alphanumerics pass
 /// the checksum, and trademark ids (`US50…`), VINs and tracking numbers
 /// were doing exactly that.
+const fn build_iban_table() -> [[u8; 26]; 26] {
+    let mut t = [[0u8; 26]; 26];
+    let entries: &[([u8; 2], u8)] = &[
+        (*b"AL", 28),
+        (*b"AD", 24),
+        (*b"AT", 20),
+        (*b"AZ", 28),
+        (*b"BH", 22),
+        (*b"BY", 28),
+        (*b"BE", 16),
+        (*b"BA", 20),
+        (*b"BR", 29),
+        (*b"BG", 22),
+        (*b"BI", 27),
+        (*b"CR", 22),
+        (*b"HR", 21),
+        (*b"CY", 28),
+        (*b"CZ", 24),
+        (*b"DK", 18),
+        (*b"DJ", 27),
+        (*b"DO", 28),
+        (*b"EG", 29),
+        (*b"SV", 28),
+        (*b"EE", 20),
+        (*b"FK", 18),
+        (*b"FO", 18),
+        (*b"FI", 18),
+        (*b"FR", 27),
+        (*b"GE", 22),
+        (*b"DE", 22),
+        (*b"GI", 23),
+        (*b"GR", 27),
+        (*b"GL", 18),
+        (*b"GT", 28),
+        (*b"VA", 22),
+        (*b"HU", 28),
+        (*b"IS", 26),
+        (*b"IQ", 23),
+        (*b"IE", 22),
+        (*b"IL", 23),
+        (*b"IT", 27),
+        (*b"JO", 30),
+        (*b"KZ", 20),
+        (*b"XK", 20),
+        (*b"KW", 30),
+        (*b"LV", 21),
+        (*b"LB", 28),
+        (*b"LY", 25),
+        (*b"LI", 21),
+        (*b"LT", 20),
+        (*b"LU", 20),
+        (*b"MT", 31),
+        (*b"MR", 27),
+        (*b"MU", 30),
+        (*b"MD", 24),
+        (*b"MC", 27),
+        (*b"MN", 20),
+        (*b"ME", 22),
+        (*b"NL", 18),
+        (*b"NI", 28),
+        (*b"MK", 19),
+        (*b"NO", 15),
+        (*b"OM", 23),
+        (*b"PK", 24),
+        (*b"PS", 29),
+        (*b"PL", 28),
+        (*b"PT", 25),
+        (*b"QA", 29),
+        (*b"RO", 24),
+        (*b"RU", 33),
+        (*b"LC", 32),
+        (*b"SM", 27),
+        (*b"ST", 25),
+        (*b"SA", 24),
+        (*b"RS", 22),
+        (*b"SC", 31),
+        (*b"SK", 24),
+        (*b"SI", 19),
+        (*b"SO", 23),
+        (*b"ES", 24),
+        (*b"SD", 18),
+        (*b"SE", 24),
+        (*b"CH", 21),
+        (*b"TL", 23),
+        (*b"TN", 24),
+        (*b"TR", 26),
+        (*b"UA", 29),
+        (*b"AE", 23),
+        (*b"GB", 22),
+        (*b"VG", 24),
+        (*b"YE", 30),
+    ];
+    let mut i = 0;
+    while i < entries.len() {
+        let (cc, len) = entries[i];
+        t[(cc[0] - b'A') as usize][(cc[1] - b'A') as usize] = len;
+        i += 1;
+    }
+    t
+}
+
+const IBAN_LEN_TABLE: [[u8; 26]; 26] = build_iban_table();
+
+#[inline]
+fn iban_country_valid(b0: u8, b1: u8) -> bool {
+    b0.is_ascii_uppercase()
+        && b1.is_ascii_uppercase()
+        && IBAN_LEN_TABLE[(b0 - b'A') as usize][(b1 - b'A') as usize] != 0
+}
+
 pub fn iban_length_for(country: &str) -> Option<usize> {
-    Some(match country {
-        "AL" => 28,
-        "AD" => 24,
-        "AT" => 20,
-        "AZ" => 28,
-        "BH" => 22,
-        "BY" => 28,
-        "BE" => 16,
-        "BA" => 20,
-        "BR" => 29,
-        "BG" => 22,
-        "BI" => 27,
-        "CR" => 22,
-        "HR" => 21,
-        "CY" => 28,
-        "CZ" => 24,
-        "DK" => 18,
-        "DJ" => 27,
-        "DO" => 28,
-        "EG" => 29,
-        "SV" => 28,
-        "EE" => 20,
-        "FK" => 18,
-        "FO" => 18,
-        "FI" => 18,
-        "FR" => 27,
-        "GE" => 22,
-        "DE" => 22,
-        "GI" => 23,
-        "GR" => 27,
-        "GL" => 18,
-        "GT" => 28,
-        "VA" => 22,
-        "HU" => 28,
-        "IS" => 26,
-        "IQ" => 23,
-        "IE" => 22,
-        "IL" => 23,
-        "IT" => 27,
-        "JO" => 30,
-        "KZ" => 20,
-        "XK" => 20,
-        "KW" => 30,
-        "LV" => 21,
-        "LB" => 28,
-        "LY" => 25,
-        "LI" => 21,
-        "LT" => 20,
-        "LU" => 20,
-        "MT" => 31,
-        "MR" => 27,
-        "MU" => 30,
-        "MD" => 24,
-        "MC" => 27,
-        "MN" => 20,
-        "ME" => 22,
-        "NL" => 18,
-        "NI" => 28,
-        "MK" => 19,
-        "NO" => 15,
-        "OM" => 23,
-        "PK" => 24,
-        "PS" => 29,
-        "PL" => 28,
-        "PT" => 25,
-        "QA" => 29,
-        "RO" => 24,
-        "RU" => 33,
-        "LC" => 32,
-        "SM" => 27,
-        "ST" => 25,
-        "SA" => 24,
-        "RS" => 22,
-        "SC" => 31,
-        "SK" => 24,
-        "SI" => 19,
-        "SO" => 23,
-        "ES" => 24,
-        "SD" => 18,
-        "SE" => 24,
-        "CH" => 21,
-        "TL" => 23,
-        "TN" => 24,
-        "TR" => 26,
-        "UA" => 29,
-        "AE" => 23,
-        "GB" => 22,
-        "VG" => 24,
-        "YE" => 30,
-        _ => return None,
-    })
+    let b = country.as_bytes();
+    if b.len() != 2 || !b[0].is_ascii_uppercase() || !b[1].is_ascii_uppercase() {
+        return None;
+    }
+    let len = IBAN_LEN_TABLE[(b[0] - b'A') as usize][(b[1] - b'A') as usize];
+    if len == 0 {
+        None
+    } else {
+        Some(usize::from(len))
+    }
 }
 
 pub fn iban_valid(s: &str) -> bool {
@@ -227,35 +262,84 @@ pub fn iban_valid(s: &str) -> bool {
 // ---------------------------------------------------------------------------
 
 /// A compiled rule. `validate` is an optional post-match validator
-/// (entropy threshold, Luhn, etc.). `confidence` is the default; validators
-/// can demote.
+/// (entropy threshold, Luhn, etc.). `base_confidence` is the ceiling;
+/// validators can demote below `base_confidence` but never promote above it.
 #[allow(dead_code)]
-struct Rule {
-    id: &'static str,
+pub(crate) struct Rule {
+    pub(crate) id: &'static str,
     /// Human-readable label used in the TUI Results widget and CLI human
     /// output. The internal `id` remains the canonical identifier for
     /// JSON / SARIF / store / suppressions — only the display path uses
     /// `display_name`.
-    display_name: &'static str,
-    category: Category,
-    base_confidence: Confidence,
-    matcher: Matcher,
-    validate: Option<fn(&str) -> Option<Confidence>>,
+    pub(crate) display_name: &'static str,
+    pub(crate) category: Category,
+    pub(crate) base_confidence: Confidence,
+    pub(crate) matcher: Matcher,
+    pub(crate) validate: Option<fn(&str) -> Option<Confidence>>,
     /// Keywords for Aho-Corasick pre-filter. None = no keyword gate (always scan).
     /// At least one keyword must appear in the haystack for this rule to fire.
-    keywords: Option<&'static [&'static str]>,
+    pub(crate) keywords: Option<&'static [&'static str]>,
     /// Apply conversation-aware stopword suppression to this rule's matches.
-    use_stopwords: bool,
+    pub(crate) use_stopwords: bool,
 }
 
-/// We use both `regex` (fast, no backrefs) and `fancy_regex` (lookaround) as
-/// needed. Most patterns stick to `regex`.
-enum Matcher {
+/// Public descriptor for a built-in detector rule (used by `--list-detectors`
+/// and config validation).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct RuleInfo {
+    pub id: &'static str,
+    pub display_name: &'static str,
+    pub category: Category,
+    pub confidence: Confidence,
+    pub rationale: &'static str,
+}
+
+/// We use `regex` (linear time, zero backtracking) for all regex rules and a
+/// dedicated linear byte scanner (`PciCard`) for credit cards. `Fancy` variants
+/// are retained only for compatibility and are unused on the hot path.
+pub(crate) enum Matcher {
     Plain(Regex),
     /// `(regex, capture_group_to_report)`. If `capture_group` > 0, the
     /// finding is the contents of that capture group instead of the full match.
     PlainCap(Regex, usize),
+    /// Emits the first participating capture group `1..` of each match.
+    PlainAnyCap(Regex),
+    /// Handled by the dedicated single-pass PCI scanner in `rules_pci.rs`.
+    PciCard,
+    #[allow(dead_code)]
     Fancy(FancyRegex),
+    /// Fancy regex emitting capture group `idx`.
+    #[allow(dead_code)]
+    FancyCap(FancyRegex, usize),
+}
+
+pub(crate) fn plain(s: &str) -> Regex {
+    Regex::new(s).expect("static regex must compile")
+}
+
+pub(crate) fn plain_cap(s: &str, idx: usize) -> Matcher {
+    Matcher::PlainCap(plain(s), idx)
+}
+
+pub(crate) fn plain_any_cap(s: &str) -> Matcher {
+    Matcher::PlainAnyCap(plain(s))
+}
+
+#[allow(dead_code)]
+pub(crate) fn fancy(s: &str) -> FancyRegex {
+    FancyRegex::new(s).expect("static fancy regex must compile")
+}
+
+#[allow(dead_code)]
+fn next_char_boundary(s: &str, pos: usize) -> usize {
+    if pos >= s.len() {
+        return s.len() + 1;
+    }
+    let mut next = pos + 1;
+    while next < s.len() && !s.is_char_boundary(next) {
+        next += 1;
+    }
+    next
 }
 
 impl Matcher {
@@ -273,6 +357,17 @@ impl Matcher {
                     }
                 }
             }
+            Matcher::PlainAnyCap(re) => {
+                for caps in re.captures_iter(hay) {
+                    for i in 1..caps.len() {
+                        if let Some(g) = caps.get(i) {
+                            out.push((g.start(), g.end(), &hay[g.start()..g.end()]));
+                            break;
+                        }
+                    }
+                }
+            }
+            Matcher::PciCard => {}
             Matcher::Fancy(re) => {
                 let mut pos = 0usize;
                 while pos <= hay.len() {
@@ -280,10 +375,32 @@ impl Matcher {
                         Ok(Some(m)) => {
                             out.push((m.start(), m.end(), &hay[m.start()..m.end()]));
                             pos = if m.end() == m.start() {
-                                m.end() + 1
+                                next_char_boundary(hay, m.end())
                             } else {
                                 m.end()
                             };
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            Matcher::FancyCap(re, idx) => {
+                let mut pos = 0usize;
+                while pos <= hay.len() {
+                    match re.captures_from_pos(hay, pos) {
+                        Ok(Some(caps)) => {
+                            if let Some(g) = caps.get(*idx) {
+                                out.push((g.start(), g.end(), &hay[g.start()..g.end()]));
+                            }
+                            if let Some(full) = caps.get(0) {
+                                pos = if full.end() == full.start() {
+                                    next_char_boundary(hay, full.end())
+                                } else {
+                                    full.end()
+                                };
+                            } else {
+                                break;
+                            }
                         }
                         _ => break,
                     }
@@ -346,7 +463,7 @@ pub fn base58check_p2pkh_valid(s: &str) -> bool {
 // Validators
 // ---------------------------------------------------------------------------
 
-fn entropy_gate_3_5(s: &str) -> Option<Confidence> {
+pub(crate) fn entropy_gate_3_5(s: &str) -> Option<Confidence> {
     if shannon_entropy(s) >= 3.5 {
         Some(Confidence::High)
     } else {
@@ -354,7 +471,7 @@ fn entropy_gate_3_5(s: &str) -> Option<Confidence> {
     }
 }
 
-fn entropy_gate_4_0(s: &str) -> Option<Confidence> {
+pub(crate) fn entropy_gate_4_0(s: &str) -> Option<Confidence> {
     if shannon_entropy(s) >= 4.0 {
         Some(Confidence::High)
     } else {
@@ -362,8 +479,12 @@ fn entropy_gate_4_0(s: &str) -> Option<Confidence> {
     }
 }
 
-fn luhn_gate(s: &str) -> Option<Confidence> {
-    if luhn_valid(s) {
+/// Exact-length + entropy validator for `aws_secret_access_key`.
+/// Replacing `([A-Za-z0-9/+=]{40})(?![A-Za-z0-9/+=])` with greedy `{40,}` +
+/// `len() == 40` avoids backtracking `fancy_regex` while keeping identical
+/// boundary semantics (including secrets ending in `/`, `+`, or `=`).
+fn aws_secret_gate(s: &str) -> Option<Confidence> {
+    if s.len() == 40 && shannon_entropy(s) >= 4.0 {
         Some(Confidence::High)
     } else {
         None
@@ -401,7 +522,7 @@ fn gcp_api_key_gate(s: &str) -> Option<Confidence> {
     }
 }
 
-fn iban_gate(s: &str) -> Option<Confidence> {
+pub(crate) fn iban_gate(s: &str) -> Option<Confidence> {
     if iban_valid(s) {
         Some(Confidence::High)
     } else {
@@ -409,193 +530,35 @@ fn iban_gate(s: &str) -> Option<Confidence> {
     }
 }
 
-/// Generic assignment heuristic: the captured value is only a secret if it
-/// has enough entropy — otherwise it might just be `password=changeme`.
-/// The value part of a `key = value` match: everything after the first
-/// `=`/`:` separator, minus surrounding whitespace and an opening quote.
-fn assignment_value(s: &str) -> &str {
-    let sep = s.find(['=', ':']).map(|i| i + 1).unwrap_or(0);
-    s[sep..].trim_start().trim_start_matches(['\'', '"', '`'])
-}
-
-/// True when an assignment's right-hand side is not a literal secret: a
-/// reference to one (`process.env.X`, `${X}`, `!secret x`), a type
-/// annotation (`password: string,`), a call (`token = randomBytes(32)`) or
-/// a placeholder (`<your-key>`, `changeme`, `sk-...`). In a corpus of
-/// developer transcripts these were more than two thirds of the generic
-/// assignment hits — code that *handles* a secret is not a leak of one.
-fn is_non_literal_value(v: &str) -> bool {
-    if v.is_empty() {
-        return true;
-    }
-    // Templates and placeholders by their first character(s). `$` is only a
-    // reference when it looks like one — `${DB_PASS}`, `$(cmd)`, `$DB_PASS` —
-    // so a password that merely starts with `$` or `!` still counts.
-    if v.starts_with(['<', '[', '{', '('])
-        || v.starts_with("...")
-        || v.starts_with("***")
-        || v.starts_with("${")
-        || v.starts_with("$(")
-        || (v.starts_with('%') && v.ends_with('%'))
-        || (v.starts_with('$')
-            && v.len() > 1
-            && v[1..]
-                .chars()
-                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+fn vercel_token_gate(s: &str) -> Option<Confidence> {
+    if s.starts_with("vcp_")
+        || s.starts_with("vck_")
+        || s.starts_with("vca_")
+        || s.starts_with("vci_")
     {
-        return true;
+        return Some(Confidence::High);
     }
-    // A call (`randomBytes(32)`, `os.getenv("X")`) or index expression.
-    if let Some(paren) = v.find('(') {
-        let callee = &v[..paren];
-        if !callee.is_empty()
-            && callee
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == ':')
-        {
-            return true;
-        }
-    }
-    if v.contains("[\"") || v.contains("['") {
-        return true;
-    }
-    // Dotted access rooted in a well-known runtime/config object. Rooting on
-    // a known name (rather than "anything dotted") keeps JWTs and dotted
-    // tokens intact.
-    const ROOTS: &[&str] = &[
-        "process",
-        "os",
-        "env",
-        "ENV",
-        "environ",
-        "System",
-        "Deno",
-        "Bun",
-        "import",
-        "config",
-        "configs",
-        "cfg",
-        "conf",
-        "settings",
-        "this",
-        "self",
-        "ctx",
-        "context",
-        "req",
-        "request",
-        "res",
-        "params",
-        "options",
-        "opts",
-        "args",
-        "props",
-        "state",
-        "data",
-        "secrets",
-        "secret",
-        "vars",
-        "var",
-        "local",
-        "module",
-        "credentials",
-        "creds",
-        "keychain",
-        "vault",
-        "window",
-        "globalThis",
-        "global",
-        "app",
-        "Rails",
-        "django",
-        "flask",
-        "std",
-        "crate",
-        "super",
-    ];
-    if let Some((root, rest)) = v.split_once(['.', ':']) {
-        if !rest.is_empty()
-            && ROOTS.contains(&root)
-            && rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_' || c == ':')
-        {
-            return true;
-        }
-    }
-    // Type annotations in signatures / interfaces / SQL DDL.
-    const TYPES: &[&str] = &[
-        "string",
-        "String",
-        "str",
-        "&str",
-        "bool",
-        "boolean",
-        "number",
-        "int",
-        "integer",
-        "float",
-        "Option",
-        "Vec",
-        "Box",
-        "Secret",
-        "SecretString",
-        "varchar",
-        "VARCHAR",
-        "nvarchar",
-        "text",
-        "TEXT",
-        "char",
-        "CHAR",
-        "Text",
-        "bytes",
-        "Bytes",
-        "any",
-        "unknown",
-        "object",
-    ];
-    let type_end = v
-        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '&'))
-        .unwrap_or(v.len());
-    if TYPES.contains(&&v[..type_end]) {
-        return true;
-    }
-    // Placeholder vocabulary: some words disqualify anywhere in the value,
-    // others only as a prefix (a real password may contain "todo").
-    let lower = v.to_ascii_lowercase();
-    const ANYWHERE: &[&str] = &[
-        "your",
-        "xxx",
-        "placeholder",
-        "changeme",
-        "change-me",
-        "change_me",
-        "redacted",
-        "<",
-        "...",
-    ];
-    const PREFIX: &[&str] = &[
-        "example", "insert", "replace", "todo", "fixme", "sample", "dummy", "fake",
-    ];
-    if ANYWHERE.iter().any(|p| lower.contains(p)) || PREFIX.iter().any(|p| lower.starts_with(p)) {
-        return true;
-    }
-    // `null`, `none`, `undefined`, `true`, `false` and friends.
-    matches!(
-        lower.trim_end_matches([',', ';', ')']),
-        "null" | "none" | "nil" | "undefined" | "true" | "false" | "required" | "optional"
-    )
-}
-
-fn generic_assign_gate(s: &str) -> Option<Confidence> {
-    if is_non_literal_value(assignment_value(s)) {
-        return None;
-    }
-    // The match text begins with the literal key prefix (e.g. "password=")
-    // so we check entropy of the whole match. A high threshold prevents
-    // noise like `password=password` or `secret=changeme`.
-    let e = shannon_entropy(s);
-    if e >= 4.2 {
+    if shannon_entropy(s) >= 3.5 {
         Some(Confidence::Medium)
     } else {
         None
+    }
+}
+
+/// Return the lower of two confidence levels (`High > Medium > Low`) so
+/// validators can demote below `rule.base_confidence` but never promote above it.
+pub(crate) fn min_confidence(a: Confidence, b: Confidence) -> Confidence {
+    fn rank(c: &Confidence) -> u8 {
+        match c {
+            Confidence::Low => 0,
+            Confidence::Medium => 1,
+            Confidence::High => 2,
+        }
+    }
+    if rank(&a) <= rank(&b) {
+        a
+    } else {
+        b
     }
 }
 
@@ -611,7 +574,7 @@ fn generic_assign_gate(s: &str) -> Option<Confidence> {
 ///   ones.
 /// * Local host, non-trivial password → Medium.
 /// * Anything else → High.
-fn db_url_gate(s: &str) -> Option<Confidence> {
+pub(crate) fn db_url_gate(s: &str) -> Option<Confidence> {
     let rest = s.split_once("://")?.1;
     let (userinfo, host) = rest.rsplit_once('@')?;
     let (user, pass) = match userinfo.split_once(':') {
@@ -638,7 +601,7 @@ fn db_url_gate(s: &str) -> Option<Confidence> {
     }
 }
 
-fn is_placeholder_password(pass: &str) -> bool {
+pub(crate) fn is_placeholder_password(pass: &str) -> bool {
     if pass.starts_with(['<', '{', '[', '*', '.']) || (pass.starts_with('%') && pass.ends_with('%'))
     {
         return true;
@@ -667,12 +630,15 @@ fn is_placeholder_password(pass: &str) -> bool {
             | "xxxx"
             | "changeme"
             | "redacted"
-    ) || lower.starts_with("your")
+    ) || lower.starts_with("your_")
+        || lower.starts_with("your-")
+        || lower.starts_with("your ")
+        || lower == "your"
         || lower.contains("example")
         || lower.contains("placeholder")
 }
 
-fn is_trivial_password(pass: &str, user: &str) -> bool {
+pub(crate) fn is_trivial_password(pass: &str, user: &str) -> bool {
     if pass.len() < 4 || (!user.is_empty() && pass.eq_ignore_ascii_case(user)) {
         return true;
     }
@@ -701,7 +667,7 @@ fn is_trivial_password(pass: &str, user: &str) -> bool {
 /// `localhost`, loopback, docker's host alias, `*.local`, or a single-label
 /// name such as `db` / `postgres-postgresql` (a compose or k8s service —
 /// unreachable from outside the stack).
-fn is_local_host(host: &str) -> bool {
+pub(crate) fn is_local_host(host: &str) -> bool {
     let h = host.trim_start_matches('[').trim_end_matches(']');
     if h.is_empty() {
         return false;
@@ -725,14 +691,7 @@ fn is_local_host(host: &str) -> bool {
 // ---------------------------------------------------------------------------
 
 fn build_rules() -> Vec<Rule> {
-    // We `expect` during construction behind a OnceLock — a panic at
-    // static init is acceptable because it is caught by our unit tests
-    // and indicates a developer error, not untrusted input.
-    let plain = |s: &str| Regex::new(s).expect("static regex must compile");
-    let plain_cap = |s: &str, i: usize| (Regex::new(s).expect("static regex must compile"), i);
-    let fancy = |s: &str| FancyRegex::new(s).expect("static fancy regex must compile");
-
-    vec![
+    let mut rules = vec![
         // ---------------- AWS ----------------
         Rule {
             id: "aws_access_key_id",
@@ -741,7 +700,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bAKIA[0-9A-Z]{16}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["AKIA"]),
             use_stopwords: false,
         },
         Rule {
@@ -751,25 +710,24 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bASIA[0-9A-Z]{16}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["ASIA"]),
             use_stopwords: false,
         },
-        // AWS secret: 40-char base64-ish. Only emit if entropy is high AND
-        // it is near an `aws` context. We capture the value of the assignment.
+        // AWS secret: 40-char base64-ish. Uses linear `regex` with `{40,}` +
+        // `aws_secret_gate` (`len == 40`) so secrets ending in `/`, `+`, or `=`
+        // match with zero backtracking, and allows up to 8 separator chars
+        // (`": "`, ` => '`, etc.).
         Rule {
             id: "aws_secret_access_key",
             display_name: "AWS Secret Access Key",
             category: Category::Credential,
             base_confidence: Confidence::High,
-            matcher: {
-                let (re, idx) = plain_cap(
-                    r#"(?i)aws[_\- ]?(?:secret|sec)[_\- ]?(?:access[_\- ]?)?key[^A-Za-z0-9]{1,5}['"]?([A-Za-z0-9/+=]{40})\b"#,
-                    1,
-                );
-                Matcher::PlainCap(re, idx)
-            },
-            validate: Some(entropy_gate_4_0),
-            keywords: None,
+            matcher: plain_cap(
+                r#"(?i)aws[_\- ]?(?:secret|sec)[_\- ]?(?:access[_\- ]?)?key[\s"'`:=>]{1,8}([A-Za-z0-9/+=]{40,})"#,
+                1,
+            ),
+            validate: Some(aws_secret_gate),
+            keywords: Some(&["aws_sec", "aws-sec", "aws sec", "awssec"]),
             use_stopwords: false,
         },
         // ---------------- GitHub ----------------
@@ -780,7 +738,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bghp_[A-Za-z0-9]{36}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["ghp_"]),
             use_stopwords: false,
         },
         Rule {
@@ -790,7 +748,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bgithub_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["github_pat_"]),
             use_stopwords: false,
         },
         Rule {
@@ -800,7 +758,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bghs_[A-Za-z0-9]{36}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["ghs_"]),
             use_stopwords: false,
         },
         Rule {
@@ -810,7 +768,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bgho_[A-Za-z0-9]{36}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["gho_"]),
             use_stopwords: false,
         },
         Rule {
@@ -818,9 +776,9 @@ fn build_rules() -> Vec<Rule> {
             display_name: "GitHub Refresh Token",
             category: Category::Credential,
             base_confidence: Confidence::High,
-            matcher: Matcher::Plain(plain(r"\bghr_[A-Za-z0-9]{36}\b")),
+            matcher: Matcher::Plain(plain(r"\bghr_[A-Za-z0-9]{36,80}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["ghr_"]),
             use_stopwords: false,
         },
         // ---------------- OpenAI / Anthropic ----------------
@@ -831,7 +789,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bsk-[A-Za-z0-9]{48}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["sk-"]),
             use_stopwords: false,
         },
         Rule {
@@ -839,9 +797,11 @@ fn build_rules() -> Vec<Rule> {
             display_name: "OpenAI Project Key",
             category: Category::Credential,
             base_confidence: Confidence::High,
-            matcher: Matcher::Plain(plain(r"\bsk-proj-[A-Za-z0-9\-_]{100,150}\b")),
+            matcher: Matcher::Plain(plain(
+                r"\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9\-_]{40,220}\b",
+            )),
             validate: None,
-            keywords: None,
+            keywords: Some(&["sk-proj-", "sk-svcacct-", "sk-admin-"]),
             use_stopwords: false,
         },
         Rule {
@@ -849,9 +809,11 @@ fn build_rules() -> Vec<Rule> {
             display_name: "Anthropic API Key",
             category: Category::Credential,
             base_confidence: Confidence::High,
-            matcher: Matcher::Plain(plain(r"\bsk-ant-(?:api03-)?[A-Za-z0-9\-_]{93,}\b")),
+            matcher: Matcher::Plain(plain(
+                r"\bsk-ant-(?:api03|admin01|oat01|ort01)-[A-Za-z0-9\-_]{40,}\b",
+            )),
             validate: None,
-            keywords: None,
+            keywords: Some(&["sk-ant-"]),
             use_stopwords: false,
         },
         // ---------------- Stripe ----------------
@@ -862,7 +824,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bsk_live_[A-Za-z0-9]{24,}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["sk_live_"]),
             use_stopwords: false,
         },
         Rule {
@@ -872,7 +834,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::Medium,
             matcher: Matcher::Plain(plain(r"\bsk_test_[A-Za-z0-9]{24,}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["sk_test_"]),
             use_stopwords: false,
         },
         Rule {
@@ -882,7 +844,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\brk_live_[A-Za-z0-9]{24,}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["rk_live_"]),
             use_stopwords: false,
         },
         Rule {
@@ -892,7 +854,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bwhsec_[A-Za-z0-9]{32,}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["whsec_"]),
             use_stopwords: false,
         },
         // ---------------- Slack ----------------
@@ -901,9 +863,11 @@ fn build_rules() -> Vec<Rule> {
             display_name: "Slack Token",
             category: Category::Credential,
             base_confidence: Confidence::High,
-            matcher: Matcher::Plain(plain(r"\bxox[baprs]-[0-9]{9,13}-[A-Za-z0-9-]{24,}\b")),
+            matcher: Matcher::Plain(plain(
+                r"\b(?:xox[baprsce]-[0-9]{9,13}-[A-Za-z0-9-]{20,}|xapp-\d-[A-Z0-9]+-\d+-[a-f0-9]+)\b",
+            )),
             validate: None,
-            keywords: None,
+            keywords: Some(&["xox", "xapp-"]),
             use_stopwords: false,
         },
         // ---------------- JWT ----------------
@@ -916,20 +880,7 @@ fn build_rules() -> Vec<Rule> {
                 r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b",
             )),
             validate: None,
-            keywords: None,
-            use_stopwords: false,
-        },
-        // ---------------- Private key PEM ----------------
-        Rule {
-            id: "private_key_pem",
-            display_name: "Private Key (PEM)",
-            category: Category::Secret,
-            base_confidence: Confidence::High,
-            matcher: Matcher::Plain(plain(
-                r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY-----",
-            )),
-            validate: None,
-            keywords: None,
+            keywords: Some(&[".eyJ"]),
             use_stopwords: false,
         },
         // ---------------- Database URLs ----------------
@@ -940,7 +891,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"postgres(?:ql)?://[^\s:@/]+:[^\s@/]+@[^\s/]+")),
             validate: Some(db_url_gate),
-            keywords: None,
+            keywords: Some(&["postgres://", "postgresql://"]),
             use_stopwords: false,
         },
         Rule {
@@ -949,8 +900,8 @@ fn build_rules() -> Vec<Rule> {
             category: Category::Credential,
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"mysql://[^\s:@/]+:[^\s@/]+@[^\s/]+")),
-            validate: None,
-            keywords: None,
+            validate: Some(db_url_gate),
+            keywords: Some(&["mysql://"]),
             use_stopwords: false,
         },
         Rule {
@@ -960,7 +911,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"mongodb(?:\+srv)?://[^\s:@/]+:[^\s@/]+@[^\s/]+")),
             validate: Some(db_url_gate),
-            keywords: None,
+            keywords: Some(&["mongodb://", "mongodb+srv://"]),
             use_stopwords: false,
         },
         Rule {
@@ -970,61 +921,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"redis(?:s)?://(?:[^\s:@/]+:)?[^\s@/]+@[^\s/]+")),
             validate: Some(db_url_gate),
-            keywords: None,
-            use_stopwords: false,
-        },
-        // ---------------- Credit cards (Luhn validated) ----------------
-        // `\b` treats `.` and `/` as boundaries, so without the lookarounds the
-        // fractional digits of a float (`0.4545454680919647`) and numeric ids in
-        // URL paths (`/hc/en-us/articles/4409472300051`) match as standalone
-        // PANs — and Luhn passes 1 in 10 of them. `(?<![./])` rejects exactly
-        // those two shapes; `(?!\.[0-9])` rejects the integer part of a float.
-        // Deliberately NOT excluded: `=`, `&`, `?`, `#`, `-` — `card=4111…` and
-        // `?cc=4111…` are the canonical leak shapes.
-        Rule {
-            id: "credit_card_visa",
-            display_name: "Credit Card (Visa)",
-            category: Category::Pci,
-            base_confidence: Confidence::High,
-            // 16 digits only: 13-digit Visa PANs have not been issued in decades
-            // and the legacy alternative contributed half the false positives.
-            matcher: Matcher::Fancy(fancy(r"(?<![./])\b4[0-9]{15}\b(?!\.[0-9])")),
-            validate: Some(luhn_gate),
-            keywords: None,
-            use_stopwords: false,
-        },
-        Rule {
-            id: "credit_card_mastercard",
-            display_name: "Credit Card (Mastercard)",
-            category: Category::Pci,
-            base_confidence: Confidence::High,
-            // 51–55 and the 2221–2720 BIN range; every alternative is 16 digits.
-            matcher: Matcher::Fancy(fancy(
-                r"(?<![./])\b(?:5[1-5][0-9]{14}|2(?:2[2-9][0-9]{13}|[3-6][0-9]{14}|7[01][0-9]{13}|720[0-9]{12}))\b(?!\.[0-9])",
-            )),
-            validate: Some(luhn_gate),
-            keywords: None,
-            use_stopwords: false,
-        },
-        Rule {
-            id: "credit_card_amex",
-            display_name: "Credit Card (Amex)",
-            category: Category::Pci,
-            base_confidence: Confidence::High,
-            matcher: Matcher::Fancy(fancy(r"(?<![./])\b3[47][0-9]{13}\b(?!\.[0-9])")),
-            validate: Some(luhn_gate),
-            keywords: None,
-            use_stopwords: false,
-        },
-        // ---------------- IBAN (mod-97 validated) ----------------
-        Rule {
-            id: "iban",
-            display_name: "IBAN",
-            category: Category::Pii,
-            base_confidence: Confidence::High,
-            matcher: Matcher::Plain(plain(r"\b[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}\b")),
-            validate: Some(iban_gate),
-            keywords: None,
+            keywords: Some(&["redis://", "rediss://"]),
             use_stopwords: false,
         },
         // ---------------- GCP ----------------
@@ -1035,7 +932,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bAIza[0-9A-Za-z\-_]{35}\b")),
             validate: Some(gcp_api_key_gate),
-            keywords: None,
+            keywords: Some(&["AIza"]),
             use_stopwords: false,
         },
         Rule {
@@ -1045,7 +942,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r#""private_key_id"\s*:\s*"[0-9a-f]{40}""#)),
             validate: None,
-            keywords: None,
+            keywords: Some(&["private_key_id"]),
             use_stopwords: false,
         },
         // ---------------- Azure ----------------
@@ -1054,12 +951,9 @@ fn build_rules() -> Vec<Rule> {
             display_name: "Azure Storage Account Key",
             category: Category::Credential,
             base_confidence: Confidence::High,
-            matcher: {
-                let (re, idx) = plain_cap(r"AccountKey=([A-Za-z0-9+/]{86}==)", 1);
-                Matcher::PlainCap(re, idx)
-            },
+            matcher: plain_cap(r"AccountKey=([A-Za-z0-9+/]{86}==)", 1),
             validate: Some(entropy_gate_4_0),
-            keywords: None,
+            keywords: Some(&["AccountKey="]),
             use_stopwords: false,
         },
         Rule {
@@ -1071,7 +965,7 @@ fn build_rules() -> Vec<Rule> {
                 r"sv=\d{4}-\d{2}-\d{2}&[A-Za-z0-9%=&_\-]+sig=[A-Za-z0-9%]+",
             )),
             validate: None,
-            keywords: None,
+            keywords: Some(&["sig="]),
             use_stopwords: false,
         },
         // ---------------- Package registries ----------------
@@ -1082,7 +976,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bnpm_[0-9A-Za-z]{36}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["npm_"]),
             use_stopwords: false,
         },
         Rule {
@@ -1098,7 +992,7 @@ fn build_rules() -> Vec<Rule> {
                 r"\bpypi-(?:AgEIcHlwaS5vcmc|AgENdGVzdC5weXBpLm9yZw)[0-9A-Za-z\-_]{30,}\b",
             )),
             validate: None,
-            keywords: None,
+            keywords: Some(&["pypi-AgE"]),
             use_stopwords: false,
         },
         Rule {
@@ -1108,7 +1002,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\brubygems_[0-9a-f]{48}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["rubygems_"]),
             use_stopwords: false,
         },
         // ---------------- HashiCorp Vault ----------------
@@ -1119,7 +1013,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bhvs\.[A-Za-z0-9_\-]{24,}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["hvs."]),
             use_stopwords: false,
         },
         Rule {
@@ -1129,7 +1023,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bhvb\.[A-Za-z0-9_\-]{24,}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["hvb."]),
             use_stopwords: false,
         },
         Rule {
@@ -1139,7 +1033,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bhvr\.[A-Za-z0-9_\-]{24,}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["hvr."]),
             use_stopwords: false,
         },
         Rule {
@@ -1179,7 +1073,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::Medium,
             matcher: Matcher::Plain(plain(r"\b0x[0-9a-fA-F]{40}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["0x"]),
             use_stopwords: false,
         },
         Rule {
@@ -1189,22 +1083,6 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\b[5KL][0-9A-HJ-NP-Za-km-z]{50,51}\b")),
             validate: Some(entropy_gate_4_0),
-            keywords: None,
-            use_stopwords: false,
-        },
-        // ---------------- Generic assignment heuristic ----------------
-        Rule {
-            id: "generic_password_assignment",
-            display_name: "Password / Secret Assignment",
-            category: Category::Secret,
-            base_confidence: Confidence::Low,
-            matcher: {
-                let re = fancy(
-                    r#"(?i)(?:password|passwd|secret|token|api[_-]?key)\s*[=:]\s*['"]?([^\s'"]{8,256})"#,
-                );
-                Matcher::Fancy(re)
-            },
-            validate: Some(generic_assign_gate),
             keywords: None,
             use_stopwords: false,
         },
@@ -1218,7 +1096,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\b[MN][A-Za-z\d]{23}\.[\w-]{6}\.[\w-]{27}\b")),
             validate: None,
-            keywords: Some(&["discord", "DISCORD", "bot_token", "BOT_TOKEN"]),
+            keywords: Some(&["discord", "bot_token"]),
             use_stopwords: false,
         },
         // source: gitleaks/rules/telegram.toml
@@ -1229,7 +1107,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\b\d{8,10}:[A-Za-z0-9_-]{35}\b")),
             validate: None,
-            keywords: Some(&["telegram", "TELEGRAM", "bot_token"]),
+            keywords: Some(&["telegram", "bot_token"]),
             use_stopwords: false,
         },
         // source: gitleaks/rules/sendgrid.toml
@@ -1240,7 +1118,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b")),
             validate: None,
-            keywords: Some(&["SG.", "sendgrid", "SENDGRID"]),
+            keywords: Some(&["SG."]),
             use_stopwords: false,
         },
         // source: gitleaks/rules/mailgun.toml
@@ -1251,18 +1129,19 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bkey-[0-9a-z]{32}\b")),
             validate: None,
-            keywords: Some(&["mailgun", "MAILGUN", "key-"]),
+            keywords: Some(&["key-"]),
             use_stopwords: false,
         },
         // source: gitleaks/rules/twilio.toml
+        // Twilio Account SID is a public account identifier, not a secret.
         Rule {
             id: "twilio_account_sid",
             display_name: "Twilio Account SID",
             category: Category::Credential,
-            base_confidence: Confidence::High,
+            base_confidence: Confidence::Low,
             matcher: Matcher::Plain(plain(r"\bAC[a-f0-9]{32}\b")),
             validate: None,
-            keywords: Some(&["twilio", "TWILIO", "account_sid", "ACCOUNT_SID"]),
+            keywords: Some(&["twilio", "account_sid"]),
             use_stopwords: false,
         },
         // source: gitleaks/rules/linear.toml
@@ -1273,7 +1152,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\blin_api_[A-Za-z0-9]{40}\b")),
             validate: None,
-            keywords: Some(&["lin_api_", "linear", "LINEAR_API"]),
+            keywords: Some(&["lin_api_"]),
             use_stopwords: false,
         },
         // source: gitleaks/rules/notion.toml
@@ -1282,9 +1161,9 @@ fn build_rules() -> Vec<Rule> {
             display_name: "Notion Integration Token",
             category: Category::Credential,
             base_confidence: Confidence::High,
-            matcher: Matcher::Plain(plain(r"\bsecret_[A-Za-z0-9]{43}\b")),
+            matcher: Matcher::Plain(plain(r"\b(?:secret|ntn)_[A-Za-z0-9]{40,50}\b")),
             validate: None,
-            keywords: Some(&["notion", "NOTION", "secret_"]),
+            keywords: Some(&["secret_", "ntn_"]),
             use_stopwords: false,
         },
         // source: gitleaks/rules/fly.toml
@@ -1293,9 +1172,11 @@ fn build_rules() -> Vec<Rule> {
             display_name: "Fly.io API Token",
             category: Category::Credential,
             base_confidence: Confidence::High,
-            matcher: Matcher::Plain(plain(r"\bFlyV1 [A-Za-z0-9+/=]{100,}\b")),
+            matcher: Matcher::Plain(plain(
+                r"\b(?:FlyV1 [A-Za-z0-9+/=_\-,]{40,}|fm2_[A-Za-z0-9+/=_\-]{40,})",
+            )),
             validate: None,
-            keywords: Some(&["FlyV1", "fly.io", "FLY_API"]),
+            keywords: Some(&["FlyV1 ", "fm2_"]),
             use_stopwords: false,
         },
         // source: gitleaks/rules/doppler.toml
@@ -1306,7 +1187,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bdp\.st\.[a-z_]+\.[A-Za-z0-9]{40}\b")),
             validate: None,
-            keywords: Some(&["dp.st.", "doppler", "DOPPLER"]),
+            keywords: Some(&["dp.st."]),
             use_stopwords: false,
         },
         // source: gitleaks/rules/huggingface.toml
@@ -1315,9 +1196,9 @@ fn build_rules() -> Vec<Rule> {
             display_name: "Hugging Face Token",
             category: Category::Credential,
             base_confidence: Confidence::High,
-            matcher: Matcher::Plain(plain(r"\bhf_[A-Za-z0-9]{37}\b")),
+            matcher: Matcher::Plain(plain(r"\bhf_[A-Za-z0-9]{34,40}\b")),
             validate: None,
-            keywords: Some(&["hf_", "huggingface", "HF_TOKEN", "HUGGINGFACE"]),
+            keywords: Some(&["hf_"]),
             use_stopwords: false,
         },
         // source: gitleaks/rules/replicate.toml
@@ -1328,7 +1209,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\br8_[A-Za-z0-9]{40}\b")),
             validate: None,
-            keywords: Some(&["r8_", "replicate", "REPLICATE"]),
+            keywords: Some(&["r8_"]),
             use_stopwords: false,
         },
         // source: gitleaks/rules/pagerduty.toml
@@ -1339,7 +1220,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bu\+[A-Za-z0-9_-]{20}\b")),
             validate: None,
-            keywords: Some(&["pagerduty", "PAGERDUTY", "pd_"]),
+            keywords: Some(&["pagerduty", "pd_"]),
             use_stopwords: false,
         },
         // source: gitleaks/rules/gitlab.toml — 13 variants
@@ -1473,15 +1354,17 @@ fn build_rules() -> Vec<Rule> {
             keywords: Some(&["GLPAT-"]),
             use_stopwords: false,
         },
-        // ---------------- Phase 1b: context-gated rules (require AC keyword + entropy + context) ----------------
-        // These rules have high FP risk without the AC keyword gate.
-        // source: gitleaks (Twilio, Datadog) and original (Vercel)
+        // ---------------- Phase 1b: context-gated rules (require assignment context + entropy) ----------------
+        // Requiring key/assignment context prevents chunk-wide MD5/UUID/commit-hash false positives.
         Rule {
             id: "twilio_auth_token",
             display_name: "Twilio Auth Token",
             category: Category::Credential,
             base_confidence: Confidence::Medium,
-            matcher: Matcher::Plain(plain(r"\b[0-9a-f]{32}\b")),
+            matcher: plain_cap(
+                r#"(?i)(?:twilio[\w .-]{0,24}?(?:auth[_-]?token|token|secret)|\bauth_token|twilio_auth_token)["'`]?\s*[=:]\s*["'`]?([0-9a-f]{32})\b"#,
+                1,
+            ),
             validate: Some(|s: &str| {
                 if crate::shannon_entropy(s) >= 3.8 {
                     Some(Confidence::Medium)
@@ -1489,13 +1372,7 @@ fn build_rules() -> Vec<Rule> {
                     None
                 }
             }),
-            keywords: Some(&[
-                "twilio",
-                "TWILIO",
-                "auth_token",
-                "AUTH_TOKEN",
-                "TWILIO_AUTH_TOKEN",
-            ]),
+            keywords: Some(&["twilio", "auth_token"]),
             use_stopwords: true,
         },
         Rule {
@@ -1503,7 +1380,10 @@ fn build_rules() -> Vec<Rule> {
             display_name: "Datadog API Key",
             category: Category::Credential,
             base_confidence: Confidence::Medium,
-            matcher: Matcher::Plain(plain(r"\b[0-9a-f]{32}\b")),
+            matcher: plain_cap(
+                r#"(?i)(?:datadog[\w .-]{0,24}?(?:api[_-]?key|app[_-]?key|key)|\bdd_api_key|\bdd_app_key|\bdd_key|dd-api-key|dd-application-key)["'`]?\s*[=:]\s*["'`]?([0-9a-f]{32})\b"#,
+                1,
+            ),
             validate: Some(|s: &str| {
                 if crate::shannon_entropy(s) >= 3.8 {
                     Some(Confidence::Medium)
@@ -1511,27 +1391,21 @@ fn build_rules() -> Vec<Rule> {
                     None
                 }
             }),
-            keywords: Some(&["datadog", "DATADOG", "DD_API_KEY", "DD_APP_KEY"]),
+            keywords: Some(&["datadog", "DD_API_KEY", "DD_APP_KEY", "dd-api-key"]),
             use_stopwords: true,
         },
         Rule {
             id: "vercel_access_token",
             display_name: "Vercel Access Token",
             category: Category::Credential,
-            base_confidence: Confidence::Medium,
-            // 24 alphanumerics is not distinctive on its own (Turnstile site
-            // keys, build ids, …), so the token must sit right after a
-            // `VERCEL_TOKEN=` / `vercel token:` / `--token` context. The
-            // keyword gate below is only a prefilter.
-            matcher: {
-                let (re, idx) = plain_cap(
-                    r#"(?i)(?:vercel[\w .-]{0,24}?token|\bvercel_token|--token)["'`]?\s*[=:]?\s*["'`]?([A-Za-z0-9]{24})\b"#,
-                    1,
-                );
-                Matcher::PlainCap(re, idx)
-            },
-            validate: Some(entropy_gate_3_5),
-            keywords: Some(&["vercel", "Vercel", "VERCEL", "VERCEL_TOKEN", "vercel_token"]),
+            base_confidence: Confidence::High,
+            // Matches modern prefixed tokens (`vcp_`/`vck_`/`vca_`/`vci_` -> High)
+            // and legacy 24-alnum tokens right after a Vercel assignment (`Medium`).
+            matcher: plain_any_cap(
+                r#"\b(vc[pkai]_[A-Za-z0-9_]{24,})\b|(?i:(?:vercel[\w .-]{0,24}?token|\bvercel_token|--token)["'`]?\s*[=:]?\s*["'`]?)([A-Za-z0-9]{24})\b"#,
+            ),
+            validate: Some(vercel_token_gate),
+            keywords: Some(&["vercel", "vcp_", "vck_", "vca_", "vci_"]),
             use_stopwords: true,
         },
         // -----------------------------------------------------------------
@@ -1549,7 +1423,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bghu_[A-Za-z0-9]{36}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["ghu_"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1562,7 +1436,7 @@ fn build_rules() -> Vec<Rule> {
                 r"https://hooks\.slack\.com/services/T[A-Z0-9]{8,12}/B[A-Z0-9]{8,12}/[A-Za-z0-9]{24}",
             )),
             validate: None,
-            keywords: None,
+            keywords: Some(&["hooks.slack.com/services/"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1575,7 +1449,7 @@ fn build_rules() -> Vec<Rule> {
                 r"https://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\d{17,20}/[A-Za-z0-9_-]{60,80}",
             )),
             validate: None,
-            keywords: None,
+            keywords: Some(&["discord.com/api/webhooks/", "discordapp.com/api/webhooks/"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1587,7 +1461,9 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\b[a-f0-9]{32}-us[0-9]{1,2}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&[
+                "-us0", "-us1", "-us2", "-us3", "-us4", "-us5", "-us6", "-us7", "-us8", "-us9",
+            ]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1599,7 +1475,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bxkeysib-[a-f0-9]{64}-[A-Za-z0-9]{16}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["xkeysib-"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1610,7 +1486,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bEAAA[A-Za-z0-9_-]{60}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["EAAA"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1621,7 +1497,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bsq0csp-[A-Za-z0-9_-]{43}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["sq0csp-"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1633,19 +1509,22 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bpat[A-Za-z0-9]{14}\.[a-f0-9]{64}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["pat"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
-        // Asana PATs are 32-hex; require keyword context to avoid generic-hash collisions.
+        // Asana PATs are 32-hex; require assignment/key context to avoid generic-hash collisions.
         Rule {
             id: "asana_pat",
             display_name: "Asana Personal Access Token",
             category: Category::Credential,
             base_confidence: Confidence::Medium,
-            matcher: Matcher::Plain(plain(r"\b[0-9a-f]{32}\b")),
+            matcher: plain_cap(
+                r#"(?i)(?:asana[\w .-]{0,24}?(?:pat|token|key)|\basana_pat|\basana_token)["'`]?\s*[=:]\s*["'`]?([0-9a-f]{32})\b"#,
+                1,
+            ),
             validate: Some(entropy_gate_3_5),
-            keywords: Some(&["asana", "ASANA", "ASANA_PAT", "ASANA_TOKEN"]),
+            keywords: Some(&["asana"]),
             use_stopwords: true,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1656,7 +1535,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bshppa_[a-fA-F0-9]{32}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["shppa_"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1667,7 +1546,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bshpss_[a-fA-F0-9]{32}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["shpss_"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1678,7 +1557,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bshpat_[a-fA-F0-9]{32}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["shpat_"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1689,7 +1568,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bdop_v1_[a-f0-9]{64}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["dop_v1_"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1700,7 +1579,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bdoo_v1_[a-f0-9]{64}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["doo_v1_"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1711,7 +1590,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bdor_v1_[a-f0-9]{64}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["dor_v1_"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1722,7 +1601,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bHRKU-[A-Za-z0-9_-]{36}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["HRKU-"]),
             use_stopwords: false,
         },
         // source: coverage informed by gitleaks/config/gitleaks.toml; pattern independently derived
@@ -1733,48 +1612,27 @@ fn build_rules() -> Vec<Rule> {
             display_name: "Cloudflare API Token",
             category: Category::Credential,
             base_confidence: Confidence::Medium,
-            // Any 40-char run in a chunk that merely *mentions* Cloudflare
-            // (a link to community.cloudflare.com, say) used to fire: URL
-            // slugs, challenge cookies, `google-site-verification=…`. The
-            // token must now follow an assignment or bearer context. The
-            // keyword gate still requires a Cloudflare mention in the chunk,
-            // which is what lets the bare `api_token =` of a Terraform
-            // `provider "cloudflare" { … }` block count as context. The
-            // optional quote after the key admits `"CLOUDFLARE_API_TOKEN": "…"`.
-            matcher: {
-                let (re, idx) = plain_cap(
-                    r#"(?i)(?:cloudflare[\w .-]{0,24}?(?:token|key)|\bcf_api_token|\bcf_token|\bapi_token|authorization:\s*bearer)["'`]?\s*[=:]?\s*["'`]?([A-Za-z0-9_-]{40})\b"#,
-                    1,
-                );
-                Matcher::PlainCap(re, idx)
-            },
+            matcher: plain_cap(
+                r#"(?i)(?:cloudflare[\w .-]{0,24}?(?:token|key)|\bcf_api_token|\bcf_token|\bapi_token|authorization:\s*bearer)["'`]?\s*[=:]?\s*["'`]?([A-Za-z0-9_-]{40})\b"#,
+                1,
+            ),
             validate: Some(entropy_gate_4_0),
-            keywords: Some(&[
-                "cloudflare",
-                "Cloudflare",
-                "CLOUDFLARE",
-                "CLOUDFLARE_API_TOKEN",
-                "CF_API_TOKEN",
-                "cf_api_token",
-            ]),
+            keywords: Some(&["cloudflare", "cf_api_token"]),
             use_stopwords: true,
         },
         // source: coverage informed by gitleaks/config/gitleaks.toml; pattern independently derived
-        // Cloudflare global API key: 37-hex. Keyword + entropy gated.
+        // Cloudflare global API key: 37-hex with explicit assignment/header context.
         Rule {
             id: "cloudflare_global_api_key",
             display_name: "Cloudflare Global API Key",
             category: Category::Credential,
             base_confidence: Confidence::Medium,
-            matcher: Matcher::Plain(plain(r"\b[a-f0-9]{37}\b")),
+            matcher: plain_cap(
+                r#"(?i)(?:cloudflare[\w .-]{0,24}?(?:global[\w .-]{0,12})?(?:api[_-]?key|key)|\bcf_api_key|\bcloudflare_api_key|x-auth-key)["'`]?\s*[=:]\s*["'`]?([a-f0-9]{37})\b"#,
+                1,
+            ),
             validate: Some(entropy_gate_3_5),
-            keywords: Some(&[
-                "cloudflare",
-                "CLOUDFLARE",
-                "CLOUDFLARE_API_KEY",
-                "CF_API_KEY",
-                "X-Auth-Key",
-            ]),
+            keywords: Some(&["cloudflare", "cf_api_key", "x-auth-key"]),
             use_stopwords: true,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1786,7 +1644,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bv1\.0-[a-f0-9]{24}-[a-f0-9]{146}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["v1.0-"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1797,7 +1655,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bNRAK-[A-Z0-9]{27}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["NRAK-"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1808,7 +1666,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bNRII-[A-Za-z0-9_-]{27}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["NRII-"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1819,7 +1677,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bNRJS-[a-f0-9]{19}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["NRJS-"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1828,18 +1686,12 @@ fn build_rules() -> Vec<Rule> {
             display_name: "Atlassian API Token",
             category: Category::Credential,
             base_confidence: Confidence::Medium,
-            matcher: Matcher::Plain(plain(r"\b[A-Za-z0-9]{24}\b")),
+            matcher: plain_cap(
+                r#"(?i)(?:(?:atlassian|jira|confluence)[\w .-]{0,24}?(?:api[_-]?token|token|key)|\batlassian_api_token|\bjira_(?:api_)?token|\bconfluence_(?:api_)?token)["'`]?\s*[=:]\s*["'`]?([A-Za-z0-9]{24})\b"#,
+                1,
+            ),
             validate: Some(entropy_gate_4_0),
-            keywords: Some(&[
-                "atlassian",
-                "ATLASSIAN",
-                "ATLASSIAN_API_TOKEN",
-                "JIRA_TOKEN",
-                "JIRA_API_TOKEN",
-                "CONFLUENCE_TOKEN",
-                "jira",
-                "confluence",
-            ]),
+            keywords: Some(&["atlassian", "jira", "confluence"]),
             use_stopwords: true,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1850,7 +1702,7 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bPMAK-[a-f0-9]{24}-[a-f0-9]{34}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["PMAK-"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
@@ -1861,56 +1713,336 @@ fn build_rules() -> Vec<Rule> {
             base_confidence: Confidence::High,
             matcher: Matcher::Plain(plain(r"\bdckr_pat_[A-Za-z0-9_-]{27,36}\b")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["dckr_pat_"]),
             use_stopwords: false,
         },
         // source: gitleaks/config/gitleaks.toml — pattern informed by upstream; independently typed
-        // Sentry user auth tokens (`sntrys_` is the modern prefix; the trailing
-        // payload is a short JWT-ish base64 blob).
+        // Sentry user/org auth tokens (`sntrys_` and `sntryu_`).
         Rule {
             id: "sentry_user_token",
             display_name: "Sentry User Token",
             category: Category::Credential,
             base_confidence: Confidence::High,
-            matcher: Matcher::Plain(plain(r"\bsntrys_[A-Za-z0-9+/=_-]{60,200}\b")),
+            matcher: Matcher::Plain(plain(r"\bsntry[su]_[A-Za-z0-9+/=_-]{50,200}")),
             validate: None,
-            keywords: None,
+            keywords: Some(&["sntrys_", "sntryu_"]),
             use_stopwords: false,
         },
         // source: coverage informed by gitleaks/config/gitleaks.toml; pattern independently derived
-        // Algolia admin API keys are 32-hex; require keyword context.
+        // Algolia admin API keys are 32-hex; require explicit assignment/header context.
         Rule {
             id: "algolia_api_key",
             display_name: "Algolia API Key",
             category: Category::Credential,
             base_confidence: Confidence::Medium,
-            matcher: Matcher::Plain(plain(r"\b[a-f0-9]{32}\b")),
+            matcher: plain_cap(
+                r#"(?i)(?:algolia[\w .-]{0,24}?(?:api[_-]?key|admin[_-]?key|key)|\balgolia_api_key|\balgolia_admin_key|x-algolia-api-key)["'`]?\s*[=:]\s*["'`]?([a-f0-9]{32})\b"#,
+                1,
+            ),
             validate: Some(entropy_gate_3_5),
-            keywords: Some(&[
-                "algolia",
-                "ALGOLIA",
-                "ALGOLIA_API_KEY",
-                "ALGOLIA_ADMIN_KEY",
-                "algolia_admin",
-            ]),
+            keywords: Some(&["algolia", "x-algolia-api-key"]),
             use_stopwords: true,
         },
-    ]
+    ];
+
+    rules.extend(rules_passwords::rules());
+    rules.extend(rules_pci::rules());
+    rules.extend(rules_certs::rules());
+    rules.extend(rules_onepassword::rules());
+    rules.extend(rules_providers::rules());
+    rules
+}
+
+// ---------------------------------------------------------------------------
+// Single-pass byte pre-check for un-anchored rules (PCI cards, IBAN, Bitcoin)
+// ---------------------------------------------------------------------------
+
+const F_WORD: u8 = 1 << 0;
+const F_DIGIT: u8 = 1 << 1;
+const F_B58: u8 = 1 << 2;
+const F_WIF: u8 = 1 << 3;
+const F_UPPER: u8 = 1 << 4;
+
+const fn build_byte_flags() -> [u8; 256] {
+    let mut t = [0u8; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let b = i as u8;
+        let mut f = 0u8;
+        if b == b'0' {
+            f = F_WORD | F_DIGIT | F_WIF;
+        } else if b >= b'1' && b <= b'9' {
+            f = F_WORD | F_DIGIT | F_B58 | F_WIF;
+        } else if b >= b'A' && b <= b'Z' {
+            f = if b == b'I' || b == b'O' {
+                F_WORD | F_UPPER
+            } else {
+                F_WORD | F_UPPER | F_B58 | F_WIF
+            };
+        } else if b >= b'a' && b <= b'z' {
+            f = if b == b'l' {
+                F_WORD
+            } else {
+                F_WORD | F_B58 | F_WIF
+            };
+        } else if b == b'_' {
+            f = F_WORD;
+        }
+        t[i] = f;
+        i += 1;
+    }
+    t
+}
+
+const BYTE_FLAGS: [u8; 256] = build_byte_flags();
+
+#[derive(Default)]
+struct UnanchoredPrecheck {
+    first_card_pos: Option<usize>,
+    has_iban: bool,
+    has_btc_addr: bool,
+    has_btc_wif: bool,
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn finish_precheck_word(
+    bytes: &[u8],
+    end_idx: usize,
+    word_len: usize,
+    word_first: u8,
+    word_flags_and: u8,
+    need_iban: bool,
+    need_btc_addr: bool,
+    need_btc_wif: bool,
+    res: &mut UnanchoredPrecheck,
+) {
+    if word_len < 4 {
+        return;
+    }
+    if need_iban
+        && !res.has_iban
+        && bytes.len() >= 15
+        && (BYTE_FLAGS[word_first as usize] & F_UPPER) != 0
+    {
+        let ws = end_idx - word_len;
+        let b1 = bytes[ws + 1];
+        let b2 = bytes[ws + 2];
+        let b3 = bytes[ws + 3];
+        if iban_country_valid(word_first, b1) && b2.is_ascii_digit() && b3.is_ascii_digit() {
+            res.has_iban = true;
+        }
+    }
+    if word_len >= 26 {
+        if need_btc_addr
+            && !res.has_btc_addr
+            && word_len <= 35
+            && word_first == b'1'
+            && (word_flags_and & F_B58) != 0
+        {
+            res.has_btc_addr = true;
+        } else if need_btc_wif
+            && !res.has_btc_wif
+            && (word_len == 51 || word_len == 52)
+            && matches!(word_first, b'5' | b'K' | b'L')
+            && (word_flags_and & F_WIF) != 0
+        {
+            res.has_btc_wif = true;
+        }
+    }
+}
+
+fn precheck_unanchored(
+    bytes: &[u8],
+    enabled_cards: u8,
+    need_iban: bool,
+    need_btc_addr: bool,
+    need_btc_wif: bool,
+) -> UnanchoredPrecheck {
+    let mut res = UnanchoredPrecheck::default();
+    let len = bytes.len();
+    if len < 14 || (enabled_cards == 0 && !need_iban && !need_btc_addr && !need_btc_wif) {
+        return res;
+    }
+
+    let mut word_len = 0usize;
+    let mut word_first = 0u8;
+    let mut word_flags_and = 0u8;
+    let mut digit_run = 0usize;
+
+    for (i, &b) in bytes.iter().enumerate() {
+        let f = BYTE_FLAGS[b as usize];
+        if (f & F_WORD) != 0 {
+            if word_len == 0 {
+                word_first = b;
+                word_flags_and = f;
+                word_len = 1;
+            } else {
+                word_flags_and &= f;
+                word_len += 1;
+            }
+            if (f & F_DIGIT) != 0 {
+                digit_run += 1;
+                if digit_run == 4 && res.first_card_pos.is_none() && enabled_cards != 0 {
+                    let start = i - 3;
+                    if start + 14 <= len
+                        && (start == 0 || !rules_pci::is_card_left_blocked(bytes[start - 1]))
+                        && rules_pci::is_card_start_candidate(bytes, start, enabled_cards)
+                    {
+                        res.first_card_pos = Some(start);
+                    }
+                }
+            } else {
+                digit_run = 0;
+            }
+        } else {
+            if word_len >= 4 {
+                finish_precheck_word(
+                    bytes,
+                    i,
+                    word_len,
+                    word_first,
+                    word_flags_and,
+                    need_iban,
+                    need_btc_addr,
+                    need_btc_wif,
+                    &mut res,
+                );
+            }
+            word_len = 0;
+            digit_run = 0;
+        }
+    }
+
+    if word_len >= 4 {
+        finish_precheck_word(
+            bytes,
+            len,
+            word_len,
+            word_first,
+            word_flags_and,
+            need_iban,
+            need_btc_addr,
+            need_btc_wif,
+            &mut res,
+        );
+    }
+
+    res
 }
 
 // ---------------------------------------------------------------------------
 // RegexDetector
 // ---------------------------------------------------------------------------
 
+struct DefaultDetectorState {
+    keyword_filter: Arc<KeywordFilter>,
+    active_count: usize,
+    enabled_pci_cards: u8,
+    iban_rule_idx: Option<usize>,
+    btc_addr_rule_idx: Option<usize>,
+    btc_wif_rule_idx: Option<usize>,
+}
+
 /// A `Detector` backed by the static rule table in this module.
 pub struct RegexDetector {
     rules: &'static [Rule],
-    keyword_filter: KeywordFilter,
+    keyword_filter: Arc<KeywordFilter>,
+    active_count: usize,
+    enabled_pci_cards: u8,
+    iban_rule_idx: Option<usize>,
+    btc_addr_rule_idx: Option<usize>,
+    btc_wif_rule_idx: Option<usize>,
 }
 
 fn rules() -> &'static [Rule] {
     static RULES: OnceLock<Vec<Rule>> = OnceLock::new();
     RULES.get_or_init(build_rules).as_slice()
+}
+
+fn build_detector_state(
+    r: &'static [Rule],
+    enabled: &[String],
+    disabled: &[String],
+) -> DefaultDetectorState {
+    let mut kw_pairs: Vec<(usize, Option<&'static [&'static str]>)> = Vec::with_capacity(r.len());
+    let mut active_count = 0usize;
+    let mut enabled_pci_cards = 0u8;
+    let mut iban_rule_idx = None;
+    let mut btc_addr_rule_idx = None;
+    let mut btc_wif_rule_idx = None;
+
+    for (i, rule) in r.iter().enumerate() {
+        let allowed = enabled.is_empty() || enabled.iter().any(|id| id == rule.id);
+        let blocked = disabled.iter().any(|id| id == rule.id);
+        if !allowed || blocked {
+            continue;
+        }
+        active_count += 1;
+        if let Some(bit) = rules_pci::card_bit_for_id(rule.id) {
+            enabled_pci_cards |= bit;
+        } else if rule.id == "iban" {
+            iban_rule_idx = Some(i);
+        } else if rule.id == "bitcoin_address" {
+            btc_addr_rule_idx = Some(i);
+        } else if rule.id == "bitcoin_wif_private_key" {
+            btc_wif_rule_idx = Some(i);
+        } else {
+            kw_pairs.push((i, rule.keywords));
+        }
+    }
+
+    let keyword_filter = Arc::new(KeywordFilter::build(&kw_pairs));
+    DefaultDetectorState {
+        keyword_filter,
+        active_count,
+        enabled_pci_cards,
+        iban_rule_idx,
+        btc_addr_rule_idx,
+        btc_wif_rule_idx,
+    }
+}
+
+fn default_detector_state() -> &'static DefaultDetectorState {
+    static DEFAULT_STATE: OnceLock<DefaultDetectorState> = OnceLock::new();
+    DEFAULT_STATE.get_or_init(|| build_detector_state(rules(), &[], &[]))
+}
+
+type MetadataMap = HashMap<&'static str, (&'static str, &'static str)>;
+
+fn dynamic_metadata() -> &'static Mutex<MetadataMap> {
+    static META: OnceLock<Mutex<MetadataMap>> = OnceLock::new();
+    META.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Register a human-readable display name and rationale for a dynamically
+/// loaded rule (custom rules, watchlist detectors, etc.). Checked by
+/// [`display_name_for`] and [`rationale_for`] after built-in rules.
+pub fn register_rule_metadata(
+    id: &'static str,
+    display_name: &'static str,
+    rationale: &'static str,
+) {
+    let mut guard = match dynamic_metadata().lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    guard.insert(id, (display_name, rationale));
+}
+
+/// Return metadata for every built-in detector rule (used by `--list-detectors`
+/// and config validation).
+pub fn list_builtin_rules() -> Vec<RuleInfo> {
+    rules()
+        .iter()
+        .map(|r| RuleInfo {
+            id: r.id,
+            display_name: r.display_name,
+            category: r.category,
+            confidence: r.base_confidence.clone(),
+            rationale: rationale_for(r.id),
+        })
+        .collect()
 }
 
 /// Look up the human-readable display name for a detector id. Returns an
@@ -1924,13 +2056,25 @@ pub fn display_name_for(detector_id: &str) -> &'static str {
             return r.display_name;
         }
     }
+    match detector_id {
+        "onepassword_leaked_item_name" => return "1Password Item Name Leak",
+        "watchlist_term" => return "Watchlist Term Match",
+        _ => {}
+    }
+    let guard = match dynamic_metadata().lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if let Some(&(name, _)) = guard.get(detector_id) {
+        return name;
+    }
     ""
 }
 
 /// One line explaining *why* a detector fires — the check behind the match,
 /// so a reader can judge a finding without reverse-engineering the regex.
-/// Specific text for the validated detectors, a format-based fallback for
-/// the rest.
+/// Specific text for the validated detectors, dynamic metadata for custom
+/// rules, and a format-based fallback for the rest.
 pub fn rationale_for(detector_id: &str) -> &'static str {
     match detector_id {
         "credit_card_visa" => "16 digits starting with 4 and the Luhn checksum holds",
@@ -1938,23 +2082,131 @@ pub fn rationale_for(detector_id: &str) -> &'static str {
             "16 digits in the 51–55 or 2221–2720 range and the Luhn checksum holds"
         }
         "credit_card_amex" => "15 digits starting with 34/37 and the Luhn checksum holds",
-        "iban" => "country code with the registry length for that country and the mod-97 checksum holds",
-        "bitcoin_address" => "Base58 string whose Base58Check checksum holds (public address, not a key)",
+        "credit_card_discover" => {
+            "16 digits in the 6011/65/644–649 range and the Luhn checksum holds"
+        }
+        "credit_card_jcb" => "16 digits in the 3528–3589 range and the Luhn checksum holds",
+        "credit_card_diners" => {
+            "14 digits in the 300–305/36/38 range and the Luhn checksum holds"
+        }
+        "iban" => {
+            "country code with the registry length for that country and the mod-97 checksum holds"
+        }
+        "bitcoin_address" => {
+            "Base58 string whose Base58Check checksum holds (public address, not a key)"
+        }
         "bitcoin_wif_private_key" => "Base58 private-key format with high entropy",
         "ethereum_address" => "0x followed by 40 hex digits (public address, not a key)",
-        "postgres_url" | "mongodb_srv_url" | "redis_url" => {
+        "postgres_url" | "mysql_url" | "mongodb_srv_url" | "redis_url" | "amqp_url"
+        | "jdbc_url" | "url_basic_auth" => {
             "connection URL with an embedded password; graded by host (local dev hosts and default passwords rank low)"
         }
         "generic_password_assignment" => {
-            "password/secret/token/api_key assigned a literal value with high entropy (references, types and placeholders are ignored)"
+            "password/secret/token/api_key assigned a literal value (references, types, URLs, paths, and placeholders are ignored)"
         }
-        "jwt" => "three base64url segments starting with eyJ (a signed token; often a public anon key)",
+        "http_auth_bearer" => "Authorization Bearer header carrying a high-entropy token",
+        "http_auth_basic" => {
+            "Authorization Basic header whose base64 payload decodes to user:password"
+        }
+        "cli_password_flag" => "plaintext credential passed via a CLI password flag",
+        "natural_language_password" => {
+            "plaintext password or passphrase stated in natural language"
+        }
+        "private_key_pem" => "PEM-encoded private key block with base64 key material",
+        "x509_certificate_pem" => "PEM-encoded X.509 certificate block",
+        "certificate_signing_request_pem" => "PEM-encoded certificate signing request block",
+        "pkcs_bundle_pem" => "PEM-encoded PKCS#7 / PKCS#12 bundle",
+        "pgp_message_block" => "ASCII-armored PGP message block",
+        "age_secret_key" => "age Bech32 secret key (AGE-SECRET-KEY-1...)",
+        "putty_private_key" => "PuTTY private key file header",
+        "wireguard_private_key" => "WireGuard PrivateKey assignment with high entropy",
+        "apple_signing_identity" => {
+            "Apple code-signing certificate identity name with 10-character Team ID"
+        }
+        "certificate_file_passphrase" => {
+            "passphrase for a .p12/.pfx/.jks/.keystore certificate archive"
+        }
+        "onepassword_service_account_token" => "1Password service account token (ops_eyJ...)",
+        "onepassword_secret_key" => "1Password account Secret Key (A3-...)",
+        "onepassword_secret_ref" => "1Password secret reference URI (op://vault/item/field)",
+        "onepassword_env_token" => "1Password service/connect/session token environment variable",
+        "onepassword_cli_item_ref" => {
+            "1Password CLI command referencing a vault or secret item name"
+        }
+        "onepassword_leaked_item_name" => {
+            "matches a distinctive 1Password item title, item ID, or vault name from your watchlist"
+        }
+        "watchlist_term" => "matches a sensitive term from your configured watchlist",
+        "jwt" => {
+            "three base64url segments starting with eyJ (a signed token; often a public anon key)"
+        }
         "gcp_api_key" => "AIza-prefixed Google API key format (well-known public keys are skipped)",
-        "cloudflare_api_token" => "40-char token right after a Cloudflare token assignment or Bearer header",
-        "vercel_access_token" => "24-char token right after a Vercel token assignment",
+        "cloudflare_api_token" => {
+            "40-char token right after a Cloudflare token assignment or Bearer header"
+        }
+        "cloudflare_global_api_key" => {
+            "37-hex key right after a Cloudflare API key assignment or X-Auth-Key header"
+        }
+        "vercel_access_token" => {
+            "prefixed Vercel token (vcp_/vck_/vca_/vci_) or 24-char token right after a Vercel assignment"
+        }
         "pypi_token" => "pypi- macaroon prefix for pypi.org / test.pypi.org",
-        _ => "matches the provider's documented key format",
+        "twilio_account_sid" => "Twilio Account SID (public account identifier, not a secret)",
+        other => {
+            let guard = match dynamic_metadata().lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if let Some(&(_, rationale)) = guard.get(other) {
+                if !rationale.is_empty() {
+                    return rationale;
+                }
+            }
+            "matches the provider's documented key format"
+        }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_finding(
+    hay: &str,
+    turn_id: &sanitai_core::turn::TurnId,
+    role: &Option<sanitai_core::turn::Role>,
+    offset_base: usize,
+    transform: &TransformChain,
+    line_in_file: Option<u32>,
+    detector_id: &'static str,
+    category: Category,
+    confidence: Confidence,
+    start: usize,
+    end: usize,
+    raw: &str,
+    out: &mut Vec<Finding>,
+) {
+    let fingerprint = sanitai_core::finding::compute_fingerprint(
+        raw.as_bytes(),
+        detector_id,
+        turn_id.0.as_ref(),
+        turn_id.1,
+    );
+    let excerpt = sanitai_core::finding::compute_excerpt(hay, &(start..end), fingerprint);
+    out.push(Finding {
+        turn_id: turn_id.clone(),
+        detector_id,
+        byte_range: (offset_base + start)..(offset_base + end),
+        matched_raw: raw.to_owned(),
+        transform: TransformChain(transform.0.clone()),
+        confidence,
+        span_kind: SpanKind::Single,
+        synthetic: raw.contains("SANITAI_FAKE"),
+        role: role.clone(),
+        category,
+        entropy_score: shannon_entropy(raw),
+        context_class: sanitai_core::finding::ContextClass::Unclassified,
+        fingerprint,
+        line_in_file,
+        excerpt,
+    });
 }
 
 impl Default for RegexDetector {
@@ -1965,17 +2217,50 @@ impl Default for RegexDetector {
 
 impl RegexDetector {
     pub fn new() -> Self {
+        Self::with_filter(&[], &[])
+    }
+
+    /// Build a `RegexDetector` with optional allowlist (`enabled`) and denylist
+    /// (`disabled`) of built-in rule IDs.
+    ///
+    /// - When `enabled` is empty, all built-in rules except those in `disabled`
+    ///   are active.
+    /// - When `enabled` is non-empty, only rules listed in `enabled` and not
+    ///   listed in `disabled` are active.
+    pub fn with_filter(enabled: &[String], disabled: &[String]) -> Self {
         let r = rules();
-        let kw_pairs: Vec<(usize, Option<&'static [&'static str]>)> = r
-            .iter()
-            .enumerate()
-            .map(|(i, rule)| (i, rule.keywords))
-            .collect();
-        let keyword_filter = KeywordFilter::build(&kw_pairs);
+        if enabled.is_empty() && disabled.is_empty() {
+            let s = default_detector_state();
+            return Self {
+                rules: r,
+                keyword_filter: Arc::clone(&s.keyword_filter),
+                active_count: s.active_count,
+                enabled_pci_cards: s.enabled_pci_cards,
+                iban_rule_idx: s.iban_rule_idx,
+                btc_addr_rule_idx: s.btc_addr_rule_idx,
+                btc_wif_rule_idx: s.btc_wif_rule_idx,
+            };
+        }
+        let s = build_detector_state(r, enabled, disabled);
         Self {
             rules: r,
-            keyword_filter,
+            keyword_filter: s.keyword_filter,
+            active_count: s.active_count,
+            enabled_pci_cards: s.enabled_pci_cards,
+            iban_rule_idx: s.iban_rule_idx,
+            btc_addr_rule_idx: s.btc_addr_rule_idx,
+            btc_wif_rule_idx: s.btc_wif_rule_idx,
         }
+    }
+
+    /// Convenience constructor disabling a specific set of built-in rule IDs.
+    pub fn with_disabled(disabled: &[String]) -> Self {
+        Self::with_filter(&[], disabled)
+    }
+
+    /// Number of active built-in rules after applying any enabled/disabled filters.
+    pub fn active_rule_count(&self) -> usize {
+        self.active_count
     }
 
     /// Scan a plain `&str` and append findings to `out`. Used by both the
@@ -2002,56 +2287,124 @@ impl RegexDetector {
         line_in_file: Option<u32>,
         out: &mut Vec<Finding>,
     ) {
-        // Reuse a scratch vec. Allocating here is fine — the transform path
-        // calls us per decoded blob, not per chunk.
-        let kw_mask = self.keyword_filter.scan(hay);
-        let mut matches: Vec<(usize, usize, &str)> = Vec::new();
-        for (rule_idx, rule) in self.rules.iter().enumerate() {
-            if !KeywordFilter::rule_fires(&kw_mask, rule_idx) {
-                continue; // keyword not present, skip regex entirely
+        if hay.is_empty() {
+            return;
+        }
+        let bytes = hay.as_bytes();
+        let mut kw_mask = self.keyword_filter.scan(hay);
+
+        let precheck = precheck_unanchored(
+            bytes,
+            self.enabled_pci_cards,
+            self.iban_rule_idx.is_some(),
+            self.btc_addr_rule_idx.is_some(),
+            self.btc_wif_rule_idx.is_some(),
+        );
+        if precheck.has_iban {
+            if let Some(idx) = self.iban_rule_idx {
+                kw_mask[idx / 64] |= 1u64 << (idx % 64);
             }
-            matches.clear();
-            rule.matcher.find_iter(hay, &mut matches);
-            for (start, end, raw) in matches.drain(..) {
-                let confidence = match rule.validate {
-                    Some(f) => match f(raw) {
-                        Some(c) => c,
-                        None => continue,
-                    },
-                    None => rule.base_confidence.clone(),
-                };
-                // Stopword suppression (only for rules with use_stopwords: true)
-                if rule.use_stopwords && stopwords::is_stopword(raw) {
+        }
+        if precheck.has_btc_addr {
+            if let Some(idx) = self.btc_addr_rule_idx {
+                kw_mask[idx / 64] |= 1u64 << (idx % 64);
+            }
+        }
+        if precheck.has_btc_wif {
+            if let Some(idx) = self.btc_wif_rule_idx {
+                kw_mask[idx / 64] |= 1u64 << (idx % 64);
+            }
+        }
+
+        let mut matches: Vec<(usize, usize, &str)> = Vec::new();
+        for (word_idx, &word) in kw_mask.iter().enumerate() {
+            let mut w = word;
+            while w != 0 {
+                let bit = w.trailing_zeros() as usize;
+                w &= w - 1;
+                let rule_idx = word_idx * 64 + bit;
+                if rule_idx >= self.rules.len() {
+                    break;
+                }
+                let rule = &self.rules[rule_idx];
+                // Cheap required-character guards for high-frequency keywords.
+                if matches!(
+                    rule.id,
+                    "url_basic_auth"
+                        | "postgres_url"
+                        | "mysql_url"
+                        | "mongodb_srv_url"
+                        | "redis_url"
+                        | "amqp_url"
+                ) && !bytes.contains(&b'@')
+                {
                     continue;
                 }
-                let fingerprint = sanitai_core::finding::compute_fingerprint(
-                    raw.as_bytes(),
-                    rule.id,
-                    turn_id.0.as_ref(),
-                    turn_id.1,
-                );
-                let excerpt =
-                    sanitai_core::finding::compute_excerpt(hay, &(start..end), fingerprint);
-                out.push(Finding {
-                    turn_id: turn_id.clone(),
-                    detector_id: rule.id,
-                    byte_range: (offset_base + start)..(offset_base + end),
-                    matched_raw: raw.to_owned(),
-                    transform: TransformChain(transform.0.clone()),
-                    confidence,
-                    span_kind: SpanKind::Single,
-                    synthetic: raw.contains("SANITAI_FAKE"),
-                    role: role.clone(),
-                    category: rule.category,
-                    entropy_score: shannon_entropy(raw),
-                    context_class: sanitai_core::finding::ContextClass::Unclassified,
-                    fingerprint,
-                    line_in_file,
-                    excerpt,
-                });
+                if rule.id == "generic_password_assignment"
+                    && !bytes.iter().any(|&b| b == b'=' || b == b':')
+                {
+                    continue;
+                }
+                matches.clear();
+                rule.matcher.find_iter(hay, &mut matches);
+                for (start, end, raw) in matches.drain(..) {
+                    let confidence = match rule.validate {
+                        Some(f) => match f(raw) {
+                            Some(c) => min_confidence(rule.base_confidence.clone(), c),
+                            None => continue,
+                        },
+                        None => rule.base_confidence.clone(),
+                    };
+                    // Stopword suppression (only for rules with use_stopwords: true)
+                    if rule.use_stopwords && stopwords::is_stopword(raw) {
+                        continue;
+                    }
+                    push_finding(
+                        hay,
+                        turn_id,
+                        &role,
+                        offset_base,
+                        transform,
+                        line_in_file,
+                        rule.id,
+                        rule.category,
+                        confidence,
+                        start,
+                        end,
+                        raw,
+                        out,
+                    );
+                }
+                // Log detector id only — never raw value.
+                tracing::trace!(detector = rule.id, "scan complete");
             }
-            // Log count only — never raw value.
-            tracing::trace!(detector = rule.id, "scan complete");
+        }
+
+        if let Some(card_start) = precheck.first_card_pos {
+            let mut card_matches: Vec<(&'static str, usize, usize, &str)> = Vec::new();
+            rules_pci::scan_credit_cards(
+                hay,
+                card_start,
+                self.enabled_pci_cards,
+                &mut card_matches,
+            );
+            for (rule_id, start, end, raw) in card_matches {
+                push_finding(
+                    hay,
+                    turn_id,
+                    &role,
+                    offset_base,
+                    transform,
+                    line_in_file,
+                    rule_id,
+                    Category::Pci,
+                    Confidence::High,
+                    start,
+                    end,
+                    raw,
+                    out,
+                );
+            }
         }
     }
 }
@@ -2085,7 +2438,7 @@ impl Detector for RegexDetector {
             hay,
             &chunk.turn_id,
             None,
-            0,
+            chunk.turn_offset,
             &empty,
             chunk.line_in_file,
             out,
@@ -2113,6 +2466,7 @@ mod tests {
         let chunk = Chunk {
             bytes: input.as_bytes(),
             offset_map: OffsetMap::new_linear(0),
+            turn_offset: 0,
             is_message_start: true,
             turn_id: tid(),
             line_in_file: None,
@@ -2179,9 +2533,18 @@ mod tests {
     }
 
     #[test]
-    fn detects_pem_header() {
-        let f = scan_for("-----BEGIN RSA PRIVATE KEY-----\nMIIE...");
-        assert!(f.iter().any(|f| f.detector_id == "private_key_pem"));
+    fn detects_pem_block_and_ignores_bare_header() {
+        let block = "-----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n-----END RSA PRIVATE KEY-----";
+        let f = scan_for(block);
+        let pem = f
+            .iter()
+            .find(|f| f.detector_id == "private_key_pem")
+            .expect("full PEM block must fire");
+        assert!(pem.matched_raw.contains("-----END RSA PRIVATE KEY-----"));
+
+        // Bare header without base64 body must NOT fire (prevents doc/regex FPs).
+        let bare = scan_for("docs mention -----BEGIN RSA PRIVATE KEY----- header only");
+        assert!(!bare.iter().any(|f| f.detector_id == "private_key_pem"));
     }
 
     #[test]
@@ -2656,6 +3019,7 @@ mod tests {
         let chunk = Chunk {
             bytes: b"let n = s.len(); let c = s.clone();",
             offset_map: OffsetMap::new_linear(0),
+            turn_offset: 0,
             is_message_start: true,
             turn_id: tid(),
             line_in_file: None,
@@ -2676,6 +3040,7 @@ mod tests {
         let chunk = Chunk {
             bytes: input.as_bytes(),
             offset_map: OffsetMap::new_linear(0),
+            turn_offset: 0,
             is_message_start: true,
             turn_id: tid(),
             line_in_file: None,
@@ -2696,6 +3061,7 @@ mod tests {
         let chunk = Chunk {
             bytes: input.as_bytes(),
             offset_map: OffsetMap::new_linear(0),
+            turn_offset: 0,
             is_message_start: true,
             turn_id: tid(),
             line_in_file: None,
@@ -2713,6 +3079,7 @@ mod tests {
         let chunk = Chunk {
             bytes: input.as_bytes(),
             offset_map: OffsetMap::new_linear(0),
+            turn_offset: 0,
             is_message_start: true,
             turn_id: tid(),
             line_in_file: None,
@@ -2731,6 +3098,7 @@ mod tests {
         let chunk = Chunk {
             bytes: input.as_bytes(),
             offset_map: OffsetMap::new_linear(0),
+            turn_offset: 0,
             is_message_start: true,
             turn_id: tid(),
             line_in_file: None,
@@ -2817,6 +3185,7 @@ mod tests {
         let chunk = Chunk {
             bytes: input.as_bytes(),
             offset_map: OffsetMap::new_linear(0),
+            turn_offset: 0,
             is_message_start: true,
             turn_id: tid(),
             line_in_file: None,
@@ -3174,5 +3543,225 @@ mod tests {
             !f.iter().any(|f| f.detector_id == "algolia_api_key"),
             "algolia_api_key must be suppressed by stopword for deadbeef filler"
         );
+    }
+
+    #[test]
+    fn no_hot_path_fancy_regex_and_only_expected_unanchored_rules() {
+        let all = super::rules();
+        for rule in all {
+            assert!(
+                !matches!(rule.matcher, Matcher::Fancy(_) | Matcher::FancyCap(_, _)),
+                "rule {} must not use backtracking fancy_regex on the hot path",
+                rule.id
+            );
+            if rule.keywords.is_none() {
+                let allowed_unanchored = matches!(rule.matcher, Matcher::PciCard)
+                    || matches!(
+                        rule.id,
+                        "iban" | "bitcoin_address" | "bitcoin_wif_private_key"
+                    );
+                assert!(
+                    allowed_unanchored,
+                    "rule {} has keywords: None but is not handled by precheck_unanchored",
+                    rule.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn aws_secret_access_key_linear_boundary_cases() {
+        // SANITAI_FAKE — 40-char high-entropy secrets ending in `=`, `/`, `+`, and EOF.
+        let s_eq = "xK9mP2qR7nLwF5vB3tY8hD1jC6wE4zA2uI0oP3n=";
+        let s_slash = "xK9mP2qR7nLwF5vB3tY8hD1jC6wE4zA2uI0oP3n/";
+        let s_plus = "xK9mP2qR7nLwF5vB3tY8hD1jC6wE4zA2uI0oP3n+";
+        assert_eq!(s_eq.len(), 40);
+        assert_fires(
+            &format!(r#""aws_secret_access_key": "{s_eq}""#),
+            "aws_secret_access_key",
+        );
+        assert_fires(
+            &format!("AWS_SECRET_KEY={s_slash}"),
+            "aws_secret_access_key",
+        );
+        assert_fires(
+            &format!("aws-sec-key => '{s_plus}'"),
+            "aws_secret_access_key",
+        );
+        assert_fires(
+            &format!("aws sec access key: {s_eq}"),
+            "aws_secret_access_key",
+        );
+        // 41-char secret must NOT match (same as negative lookahead `(?![A-Za-z0-9/+=])`).
+        assert_does_not_fire(
+            &format!("AWS_SECRET_ACCESS_KEY={s_eq}X"),
+            "aws_secret_access_key",
+        );
+    }
+
+    #[test]
+    fn credit_card_linear_scanner_filtering_and_edge_cases() {
+        // Diners 4-4-4-2 format (Luhn valid: 3056 9309 0259 04)
+        assert_fires("card 3056 9309 0259 04", "credit_card_diners");
+        assert_fires("card 3056-9309-0259-04", "credit_card_diners");
+        // Underscore before card is allowed by `(?<![./A-Za-z0-9])`.
+        assert_fires("card_4242424242424242", "credit_card_visa");
+        // Invalid Luhn followed by valid card in same chunk.
+        assert_fires(
+            "bad 4000-0000-0000-0001 good 4242-4242-4242-4242",
+            "credit_card_visa",
+        );
+        // Overlapping group after failed Luhn.
+        assert_fires("4000-4242-4242-4242-4242", "credit_card_visa");
+        // Filter allowlist / denylist must honor individual PCI rules.
+        let only_visa = RegexDetector::with_filter(&["credit_card_visa".to_owned()], &[]);
+        assert_eq!(only_visa.active_rule_count(), 1);
+        let chunk = Chunk {
+            bytes: b"visa 4242424242424242 mc 5555555555554444",
+            offset_map: OffsetMap::new_linear(0),
+            turn_offset: 0,
+            is_message_start: true,
+            turn_id: tid(),
+            line_in_file: None,
+        };
+        let mut scratch = DetectorScratch::default();
+        let mut out = Vec::new();
+        only_visa.scan(&chunk, &mut scratch, &mut out);
+        assert!(out.iter().any(|f| f.detector_id == "credit_card_visa"));
+        assert!(!out
+            .iter()
+            .any(|f| f.detector_id == "credit_card_mastercard"));
+
+        let no_visa = RegexDetector::with_disabled(&["credit_card_visa".to_owned()]);
+        assert_eq!(
+            no_visa.active_rule_count(),
+            RegexDetector::new().active_rule_count() - 1
+        );
+        let mut out2 = Vec::new();
+        no_visa.scan(&chunk, &mut scratch, &mut out2);
+        assert!(!out2.iter().any(|f| f.detector_id == "credit_card_visa"));
+        assert!(out2
+            .iter()
+            .any(|f| f.detector_id == "credit_card_mastercard"));
+    }
+
+    #[test]
+    #[ignore = "run with `cargo test --release -p sanitai-detectors bench_hot_path_throughput -- --ignored --nocapture`"]
+    fn bench_hot_path_throughput() {
+        use crate::transform::TransformDetector;
+        use std::time::Instant;
+
+        let regex_det = Arc::new(RegexDetector::new());
+        let transform_det = TransformDetector::with_defaults(Arc::clone(&regex_det));
+
+        // 1) Clean prose/markdown (~32 KB chunk)
+        let prose_unit = "The quick brown fox jumps over the lazy dog while reviewing architecture notes, deployment checklists, and performance benchmarks for local file scanning on macOS 26.5 with Apple Silicon. ";
+        let prose_chunk: String = prose_unit.repeat(32_768 / prose_unit.len() + 1);
+
+        // 2) Realistic Rust/TS source code (~32 KB chunk)
+        let code_unit = "pub fn handle_connection_request(path: &str, flags: u32) -> Result<usize, Error> {\n    // /Users/dev/Documents/git/sanitai/crates/sanitai-detectors/src/regex_detector.rs\n    let addr = 0x1a2b3c4d;\n    let commit = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\";\n    let cfg = TransformDetectorConfiguration::default();\n    match flags & 0xff {\n        0 => Ok(path.len()),\n        _ => Err(Error::InvalidState),\n    }\n}\n";
+        let code_chunk: String = code_unit.repeat(32_768 / code_unit.len() + 1);
+
+        // 3) Realistic Claude Code JSONL transcript chunk (~32 KB chunk)
+        let jsonl_unit = r#"{"type":"assistant","uuid":"a1b2c3d4-e5f6-7890-abcd-ef1234567890","message":{"role":"assistant","content":"Checking https://docs.example.com/en-us/api/reference and reading /Users/dev/Documents/git/project/src/handler.rs.\nThe build succeeded in 1.42s with commit 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.\n\"status\": \"ok\"","usage":{"input_tokens":1420,"output_tokens":385,"cache_read_input_tokens":12000}}}"#;
+        let jsonl_chunk: String =
+            format!("{jsonl_unit}\n").repeat(32_768 / (jsonl_unit.len() + 1) + 1);
+
+        // 4) Unescaped JSON-heavy chunk (many \n and \" in prose)
+        let escaped_unit = r#"{\"summary\": \"Fixed race condition in worker pool\\nUpdated unit tests and verified zero regressions\\nSee https://example.org/pull/1234\", \"hash\": \"deadbeef0123456789abcdef0123456789abcdef\"}"#;
+        let escaped_chunk: String =
+            format!("{escaped_unit}\n").repeat(32_768 / (escaped_unit.len() + 1) + 1);
+
+        // 5) Keyword-heavy DevOps/config chunk (triggers password/docker/curl/cloudflare/etc. gates)
+        let kw_unit = "const cfg = { password: process.env.DB_PASSWORD, api_key: 'your_api_key', token: getToken() };\n// docker ps && curl -s https://api.cloudflare.com/client/v4/status (email: dev@example.com)\n// Datadog metrics, Discord community, Jira ticket ABC-123, AWS Lambda timeout 30s.\n";
+        let kw_chunk: String = kw_unit.repeat(32_768 / kw_unit.len() + 1);
+
+        let workloads = [
+            ("prose_32k", &prose_chunk),
+            ("code_32k", &code_chunk),
+            ("claude_jsonl_32k", &jsonl_chunk),
+            ("json_escaped_32k", &escaped_chunk),
+            ("keyword_heavy_32k", &kw_chunk),
+        ];
+
+        let mut scratch = DetectorScratch::default();
+        let mut out = Vec::new();
+        let iters = 1000usize; // ~32 MB per workload
+
+        for (name, data) in workloads {
+            let chunk = Chunk {
+                bytes: data.as_bytes(),
+                offset_map: OffsetMap::new_linear(0),
+                turn_offset: 0,
+                is_message_start: true,
+                turn_id: tid(),
+                line_in_file: None,
+            };
+            let total_mb = (data.len() * iters) as f64 / (1024.0 * 1024.0);
+
+            let t0 = Instant::now();
+            for _ in 0..iters {
+                out.clear();
+                regex_det.scan(&chunk, &mut scratch, &mut out);
+            }
+            let dt_regex = t0.elapsed().as_secs_f64();
+
+            let t1 = Instant::now();
+            for _ in 0..iters {
+                out.clear();
+                transform_det.scan(&chunk, &mut scratch, &mut out);
+            }
+            let dt_transform = t1.elapsed().as_secs_f64();
+
+            let t2 = Instant::now();
+            for _ in 0..iters {
+                out.clear();
+                regex_det.scan(&chunk, &mut scratch, &mut out);
+                transform_det.scan(&chunk, &mut scratch, &mut out);
+            }
+            let dt_both = t2.elapsed().as_secs_f64();
+
+            eprintln!(
+                "{name:<18} | Regex: {:>7.1} MB/s | Transform: {:>7.1} MB/s | Combined: {:>7.1} MB/s | findings={}",
+                total_mb / dt_regex,
+                total_mb / dt_transform,
+                total_mb / dt_both,
+                out.len()
+            );
+        }
+
+        // Per-rule breakdown on keyword_heavy_32k to spot any slow regexes.
+        let kw_mask = regex_det.keyword_filter.scan(&kw_chunk);
+        let mut timings: Vec<(&'static str, f64, usize)> = Vec::new();
+        let mut mvec = Vec::new();
+        for (word_idx, &word) in kw_mask.iter().enumerate() {
+            let mut w = word;
+            while w != 0 {
+                let bit = w.trailing_zeros() as usize;
+                w &= w - 1;
+                let rule_idx = word_idx * 64 + bit;
+                if rule_idx >= regex_det.rules.len() {
+                    break;
+                }
+                let rule = &regex_det.rules[rule_idx];
+                let t = Instant::now();
+                let mut total_m = 0usize;
+                for _ in 0..200 {
+                    mvec.clear();
+                    rule.matcher.find_iter(&kw_chunk, &mut mvec);
+                    total_m += mvec.len();
+                }
+                let mb = (kw_chunk.len() * 200) as f64 / (1024.0 * 1024.0);
+                timings.push((rule.id, mb / t.elapsed().as_secs_f64(), total_m / 200));
+            }
+        }
+        timings.sort_by(|a, b| a.1.total_cmp(&b.1));
+        eprintln!("--- keyword_heavy_32k per-rule speeds ---");
+        for (id, mbps, matches_per_chunk) in timings {
+            eprintln!(
+                "  {id:<34} {:>8.1} MB/s  (matches/chunk={matches_per_chunk})",
+                mbps
+            );
+        }
     }
 }

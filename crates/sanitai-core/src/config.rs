@@ -11,12 +11,14 @@ use std::path::{Path, PathBuf};
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SanitaiConfig {
     pub schema_version: u32,
     pub scan: ScanConfig,
     pub redact: RedactConfig,
     pub policy: PolicyConfig,
     pub runtime: RuntimeConfig,
+    pub tui: TuiConfig,
 }
 
 impl Default for SanitaiConfig {
@@ -27,6 +29,7 @@ impl Default for SanitaiConfig {
             redact: RedactConfig::default(),
             policy: PolicyConfig::default(),
             runtime: RuntimeConfig::default(),
+            tui: TuiConfig::default(),
         }
     }
 }
@@ -36,12 +39,13 @@ impl Default for SanitaiConfig {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ScanConfig {
     /// Source paths to scan. `["auto"]` triggers auto-discovery.
     pub sources: Vec<String>,
     /// Detector IDs to enable. Empty = all enabled.
     pub detectors: Vec<String>,
-    /// Findings below this confidence are suppressed.
+    /// Findings below this confidence are suppressed (>=0.85 high, >=0.50 medium, else low).
     pub confidence_threshold: f32,
     /// Scanning profile affecting defaults.
     pub profile: Profile,
@@ -52,7 +56,11 @@ impl Default for ScanConfig {
         Self {
             sources: vec!["auto".to_string()],
             detectors: vec![],
-            confidence_threshold: 0.85,
+            // Default to Medium+ (0.50) so generic password assignments,
+            // 1Password secret references, X.509 certificates, JWTs, and
+            // local DB credentials are visible out of the box in both CLI
+            // and TUI. Pass `--confidence high` for strict high-only mode.
+            confidence_threshold: 0.50,
             profile: Profile::Dev,
         }
     }
@@ -61,14 +69,17 @@ impl Default for ScanConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Profile {
-    Dev,        // precision-focused, threshold 0.85
-    Compliance, // recall-focused, threshold 0.75
+    Dev,        // balanced default (medium+)
+    Compliance, // recall-focused (low+)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct RedactConfig {
     pub mode: RedactMode,
     pub preserve_structure: bool,
+    /// Optional custom mask string used when `mode = "mask"`. Defaults to `"[REDACTED]"`.
+    pub custom_mask: Option<String>,
 }
 
 impl Default for RedactConfig {
@@ -76,30 +87,48 @@ impl Default for RedactConfig {
         Self {
             mode: RedactMode::Mask,
             preserve_structure: true,
+            custom_mask: None,
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RedactMode {
     Mask,
+    MaskWithType,
     Hash,
     Partial,
     VaultRef,
 }
 
+impl RedactMode {
+    pub fn as_config_str(self) -> &'static str {
+        match self {
+            RedactMode::Mask => "mask",
+            RedactMode::MaskWithType => "mask_with_type",
+            RedactMode::Hash => "hash",
+            RedactMode::Partial => "partial",
+            RedactMode::VaultRef => "vault_ref",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct PolicyConfig {
     /// Glob patterns for paths to skip.
     pub ignore_patterns: Vec<String>,
-    /// Paths to custom rule YAML directories.
+    /// Paths to custom rule TOML/YAML directories.
     pub extra_rules_dirs: Vec<String>,
     /// Detector IDs to disable entirely.
     pub disable_detectors: Vec<String>,
+    /// Optional path to a watchlist file or 1Password `op item list --format json` dump.
+    pub watchlist_files: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct RuntimeConfig {
     pub max_memory: String,
     pub parallelism: String,
@@ -114,6 +143,13 @@ impl Default for RuntimeConfig {
             sandbox: true,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct TuiConfig {
+    /// Whether the TUI reveals raw matched values in the detail pane by default.
+    pub reveal_secrets: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -180,8 +216,9 @@ mod tests {
         let cfg = SanitaiConfig::default();
         assert_eq!(cfg.schema_version, 1);
         assert_eq!(cfg.scan.profile, Profile::Dev);
-        assert!((cfg.scan.confidence_threshold - 0.85).abs() < f32::EPSILON);
+        assert!((cfg.scan.confidence_threshold - 0.50).abs() < f32::EPSILON);
         assert!(cfg.runtime.sandbox);
+        assert!(!cfg.tui.reveal_secrets);
     }
 }
 
@@ -304,6 +341,53 @@ pub fn remove_ignore_pattern(pattern: &str) -> Result<(PathBuf, bool), CoreError
         .ok_or_else(|| CoreError::Config("cannot resolve the config directory".to_owned()))?;
     let removed = edit_ignore_patterns_in(&path, pattern, false)?;
     Ok((path, removed))
+}
+
+/// Persist TUI general settings (`redact.mode` and `tui.reveal_secrets`) to
+/// `$XDG_CONFIG_HOME/sanitai/config.toml`, preserving existing comments and keys.
+pub fn save_tui_settings(
+    redact_mode: RedactMode,
+    reveal_secrets: bool,
+) -> Result<PathBuf, CoreError> {
+    let path = global_config_path()
+        .ok_or_else(|| CoreError::Config("cannot resolve the config directory".to_owned()))?;
+    save_tui_settings_in(&path, redact_mode, reveal_secrets)?;
+    Ok(path)
+}
+
+/// Shared implementation of `save_tui_settings` against an explicit path (for tests).
+pub fn save_tui_settings_in(
+    path: &Path,
+    redact_mode: RedactMode,
+    reveal_secrets: bool,
+) -> Result<(), CoreError> {
+    let existing = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(CoreError::Config(format!("read {}: {e}", path.display()))),
+    };
+    let mut doc: toml_edit::DocumentMut = existing
+        .parse()
+        .map_err(|e| CoreError::Config(format!("parse {}: {e}", path.display())))?;
+    if !doc.contains_key("redact") {
+        doc["redact"] = toml_edit::table();
+    }
+    if let Some(redact_tbl) = doc["redact"].as_table_mut() {
+        redact_tbl["mode"] = toml_edit::value(redact_mode.as_config_str());
+    }
+    if !doc.contains_key("tui") {
+        doc["tui"] = toml_edit::table();
+    }
+    if let Some(tui_tbl) = doc["tui"].as_table_mut() {
+        tui_tbl["reveal_secrets"] = toml_edit::value(reveal_secrets);
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| CoreError::Config(format!("create {}: {e}", dir.display())))?;
+    }
+    std::fs::write(path, doc.to_string())
+        .map_err(|e| CoreError::Config(format!("write {}: {e}", path.display())))?;
+    Ok(())
 }
 
 /// Shared implementation of add/remove against an explicit file (so tests

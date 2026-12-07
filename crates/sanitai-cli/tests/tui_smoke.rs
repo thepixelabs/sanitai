@@ -20,24 +20,7 @@ use std::process::Command;
 /// Prefers a debug build; falls back to release. Panics with an actionable
 /// message when neither exists so CI output is clear.
 fn sanitai_bin() -> PathBuf {
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let workspace = manifest
-        .parent()
-        .and_then(|p| p.parent())
-        .expect("workspace root resolved from CARGO_MANIFEST_DIR");
-
-    let debug = workspace.join("target/debug/sanitai");
-    if debug.exists() {
-        return debug;
-    }
-    let release = workspace.join("target/release/sanitai");
-    assert!(
-        release.exists(),
-        "sanitai binary not found at {} or {}. Run `cargo build -p sanitai-cli` first.",
-        debug.display(),
-        release.display()
-    );
-    release
+    PathBuf::from(env!("CARGO_BIN_EXE_sanitai"))
 }
 
 /// Run `sanitai [args...]` (no sub-subcommand injected) and return

@@ -365,6 +365,13 @@ const TEST_TOKENS: &[&str] = &[
     "0xb794f5ea0ba39494ce839613fffba74279579268",
 ];
 
+/// 1Password documentation placeholder secret references.
+const TEST_ONEPASSWORD_REFS: &[&str] = &[
+    "op://vault/item/field",
+    "op://Vault/Item/Field",
+    "op://my-vault/my-item/password",
+];
+
 fn strip_separators(s: &str) -> String {
     s.chars()
         .filter(|c| !c.is_whitespace() && *c != '-')
@@ -395,9 +402,32 @@ pub fn is_known_example(detector_id: &str, matched: &str) -> bool {
         let iban = strip_separators(matched).to_ascii_uppercase();
         return TEST_IBANS.contains(&iban.as_str());
     }
-    // Everything else: exact match, plus vendors' habit of spelling it out.
+    if detector_id == "onepassword_secret_ref" {
+        return TEST_ONEPASSWORD_REFS
+            .iter()
+            .any(|ref_ex| matched.eq_ignore_ascii_case(ref_ex));
+    }
+    // Restrict the `EXAMPLE` / `EXAMPLEKEY` suffix check to provider token/key
+    // IDs so real DB URLs or passwords containing `EXAMPLE` are never hidden.
+    let provider_example_suffix = !matches!(
+        detector_id,
+        "postgres_url"
+            | "mysql_url"
+            | "mongodb_srv_url"
+            | "redis_url"
+            | "amqp_url"
+            | "jdbc_url"
+            | "url_basic_auth"
+            | "generic_password_assignment"
+            | "natural_language_password"
+            | "onepassword_cli_item_ref"
+            | "onepassword_leaked_item_name"
+            | "watchlist_term"
+    ) && (matched.ends_with("EXAMPLE")
+        || matched.ends_with("EXAMPLEKEY"));
+
     TEST_TOKENS.contains(&matched)
-        || matched.contains("EXAMPLE")
+        || provider_example_suffix
         || matched.contains("SANITAI_FAKE")
         || is_single_repeated_char(matched)
         || has_repeated_tail(matched, 12)
@@ -491,6 +521,34 @@ mod tests {
         assert!(!is_known_example(
             "generic_password_assignment",
             "password=Xq9vR2mK4nL8"
+        ));
+        assert!(!is_known_example(
+            "postgres_url",
+            "postgres://user:RealPass99!@db.EXAMPLE.com/app"
+        ));
+        assert!(!is_known_example(
+            "generic_password_assignment",
+            "password=MyEXAMPLEPass99!"
+        ));
+    }
+
+    #[test]
+    fn onepassword_doc_refs_are_examples_but_real_refs_are_not() {
+        assert!(is_known_example(
+            "onepassword_secret_ref",
+            "op://vault/item/field"
+        ));
+        assert!(is_known_example(
+            "onepassword_secret_ref",
+            "op://Vault/Item/Field"
+        ));
+        assert!(is_known_example(
+            "onepassword_secret_ref",
+            "op://my-vault/my-item/password"
+        ));
+        assert!(!is_known_example(
+            "onepassword_secret_ref",
+            "op://Private/Apple Signing Cert/password"
         ));
     }
 }

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use crossbeam_channel::Receiver;
 use crossterm::{
-    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind},
+    event::{self, Event, KeyCode, KeyEventKind},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -20,23 +20,22 @@ use ratatui::{
     widgets::Widget,
     Terminal,
 };
-use sanitai_core::finding::{Confidence, ContextClass, Finding, SpanKind, TransformChain};
-use sanitai_core::traits::Category;
-use sanitai_core::turn::Role;
-use sanitai_store::{BeginScanRecord, FinalizeScanInput, FindingRecord, ScanRecord, Store};
+use sanitai_core::finding::Confidence;
 
 use crate::{
     banner::Banner,
+    export::write_json_report,
     help::HelpOverlay,
-    history_screen::HistoryScreen,
-    layout::main_layout,
+    layout::{main_layout, subscreen_layout},
+    mascot::MascotMood,
     menu::{Menu, MenuItem, COLOR_BG, COLOR_FG, COLOR_FOCUS, COLOR_MUTED, COLOR_SAFE, COLOR_WARN},
     open_in_editor::{self, EditorResolution, ProcessEnv},
-    redact_screen::{RedactPhase, RedactScreen},
+    redact_screen::{format_redact_error, RedactPhase, RedactScreen},
     results::ResultsWidget,
-    scan_runner::{run_auto_scan_progress, ScanProgressEvent, ScanSummary},
+    scan_runner::{run_scan_progress, ScanProgressEvent, ScanSummary},
     settings::{AppSettings, SettingsScreen, SettingsTab},
     suppressions::Suppressions,
+    text::{clip_str, display_width},
 };
 
 // Tagline rotation — these used to be Nix's launch lines. They survive as the
@@ -55,7 +54,6 @@ enum AppState {
     Menu,
     Scanning,
     Results,
-    History,
     Settings,
     Redact,
 }
@@ -81,16 +79,50 @@ pub(crate) struct ResultsIgnorePrompt {
     pub folder: PathBuf,
 }
 
-/// `policy.ignore_patterns` from the merged config, or nothing if the config
-/// cannot be loaded — a broken config file must not stop the TUI.
-fn load_ignore_patterns() -> Vec<String> {
-    match sanitai_core::config::load_config() {
-        Ok(c) => c.policy.ignore_patterns,
-        Err(e) => {
-            tracing::warn!("config load failed, ignore patterns unavailable: {e}");
-            Vec::new()
+/// Format the Menu footer label for the most recent scan, including `LOW`
+/// whenever `findings_low > 0`.
+fn format_last_scan_label(
+    high: usize,
+    med: usize,
+    low: usize,
+    duration_ms: u64,
+    files: Option<usize>,
+) -> String {
+    let total = high + med + low;
+    if total == 0 {
+        match files {
+            Some(f) => format!("Last scan: clean \u{00b7} {duration_ms}ms \u{00b7} {f} files"),
+            None => format!("Last scan: clean \u{00b7} {duration_ms}ms"),
         }
+    } else if low > 0 {
+        format!(
+            "Last scan: {high} HIGH \u{00b7} {med} MED \u{00b7} {low} LOW \u{00b7} {duration_ms}ms"
+        )
+    } else {
+        format!("Last scan: {high} HIGH \u{00b7} {med} MED \u{00b7} {duration_ms}ms")
     }
+}
+
+/// Clean user-entered custom path text (trim whitespace + surrounding quotes, expand `~/`).
+fn resolve_user_path(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let unquoted = trimmed
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| {
+            trimmed
+                .strip_prefix('\'')
+                .and_then(|s| s.strip_suffix('\''))
+        })
+        .unwrap_or(trimmed)
+        .trim();
+    if unquoted.is_empty() {
+        return None;
+    }
+    Some(sanitai_engine::expand_tilde(unquoted))
 }
 
 /// The folder an `i` prompt offers to ignore for `file`.
@@ -127,6 +159,8 @@ pub struct ResultsFilter {
     /// When false (default) rows are one-per-distinct-secret with a `×N`
     /// occurrence count; when true every occurrence gets its own row.
     pub show_every_occurrence: bool,
+    /// Optional AI provider filter (e.g. `Some("Claude Code")`), cycled via `a`.
+    pub provider_filter: Option<String>,
 }
 
 impl Default for ResultsFilter {
@@ -135,20 +169,8 @@ impl Default for ResultsFilter {
             show_all_context: false,
             min_confidence: Some(sanitai_core::finding::Confidence::Medium),
             show_every_occurrence: false,
+            provider_filter: None,
         }
-    }
-}
-
-/// snake_case spelling of a context class — the same one the CLI writes and
-/// serde emits, so History rows carry one spelling.
-fn context_class_str(cc: &ContextClass) -> &'static str {
-    match cc {
-        ContextClass::Unclassified => "unclassified",
-        ContextClass::RealPaste => "real_paste",
-        ContextClass::Educational => "educational",
-        ContextClass::DocumentationQuote => "documentation_quote",
-        ContextClass::ModelHallucination => "model_hallucination",
-        ContextClass::TestValue => "test_value",
     }
 }
 
@@ -180,6 +202,14 @@ impl ResultsFilter {
             }
         }
 
+        // AI provider filter (e.g. Claude Code / Antigravity / OpenCode / Cursor)
+        if let Some(ref wanted) = self.provider_filter {
+            let prov = crate::source_info::infer_provenance_from_path(&finding.turn_id.0);
+            if prov.provider != wanted.as_str() {
+                return false;
+            }
+        }
+
         true
     }
 }
@@ -196,40 +226,39 @@ struct App {
     should_quit: bool,
     // Per-screen state
     results_scroll: usize,
-    /// Whether the bottom-pane finding detail view is currently open. The
-    /// selected row stays in `results_scroll`; this flag only controls
-    /// layout.
+    /// Whether the bottom-pane finding detail view is currently open.
     results_detail_open: bool,
+    /// Vertical line scroll offset inside the Results detail pane.
+    results_detail_scroll: usize,
     /// When `Some`, the Results screen is showing the inline `R` redact
-    /// confirmation row at the bottom of the body. The pending prompt
-    /// captures the file we'll redact and the count of findings in it
-    /// so the y/n handler doesn't have to reach back into `last_scan` /
-    /// `selected_finding`. `None` everywhere else — the prompt is a
-    /// sub-state of `AppState::Results`, not its own AppState variant,
-    /// because every other Results-screen key (jk, Tab, /, ?) should
-    /// stay disabled while the prompt is up.
+    /// confirmation row at the bottom of the body.
     results_redact_prompt: Option<ResultsRedactPrompt>,
     /// Inline `i` prompt on the Results view: ignore this file or its folder.
     results_ignore_prompt: Option<ResultsIgnorePrompt>,
     /// `policy.ignore_patterns` as loaded from the config file at startup and
     /// extended by `i` / Settings → Ignore during this session.
     ignore_patterns: Vec<String>,
-    history_screen: Option<HistoryScreen>,
+    /// `scan.detectors` allowlist from config (for Settings → Rules display).
+    enabled_detectors: Vec<String>,
+    /// `policy.disable_detectors` denylist from config (for Settings → Rules display).
+    disabled_detectors: Vec<String>,
     settings_screen: SettingsScreen,
     redact_screen: Option<RedactScreen>,
-    /// Live progress state while a scan is running. Populated when entering
-    /// AppState::Scanning, cleared once the worker's terminal `Done` event is
-    /// finalised.
+    /// Live progress state while a scan is running.
     scan_progress: Option<ScanProgress>,
     // Overlays
     show_help: bool,
+    help_scroll: usize,
     // User preferences
     app_settings: AppSettings,
     /// Active filters for the results view.
     filter: ResultsFilter,
-    /// Persistent set of suppressed finding fingerprints. Loaded from disk
-    /// at startup; mutated via `f` on the Results screen.
+    /// Persistent set of suppressed finding fingerprints.
     suppressions: Suppressions,
+    /// When a terminal editor (`vim`/`nvim`/`nano`/`helix`/`emacs`) is requested,
+    /// queued here so `run_loop` can cleanly leave alternate screen & raw mode,
+    /// run the editor synchronously, and redraw the TUI afterward.
+    pending_terminal_editor: Option<Vec<String>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -268,51 +297,34 @@ struct ScanProgress {
     plan_received: bool,
     cancel_requested: bool,
     current_file: Option<PathBuf>,
-    /// History store handle. Held for the lifetime of the scan so we can
-    /// commit per-file rows without reopening the DB on every event. None
-    /// if the store could not be opened — persistence is best-effort and
-    /// non-fatal so the scan still runs.
-    store: Option<Store>,
-    /// True once `begin_scan` has been issued for `scan_id`. We can't
-    /// `begin_scan` until we hear the worker's `Plan` event so we know the
-    /// scan_id and started_at_ns from the worker's `Done` summary — but
-    /// `Done` is the last event, so we synthesise our own values here at
-    /// spawn time and `begin_scan` lazily on the first Plan event.
-    scan_started: bool,
-    /// scan_id we'll use when calling begin_scan / commit_file / finalize.
-    /// Generated upfront so the row exists from the moment the user hits
-    /// Scan in the menu — without this, a kill before the worker's Plan
-    /// event would leave nothing in the store.
-    scan_id: String,
-    /// Wall-clock start as Unix nanoseconds — fixed at spawn so the
-    /// recovery sweep can compute a reasonable duration if the process
-    /// is killed before finalize_scan runs.
-    started_at_ns: i64,
 }
 
 impl ScanProgress {
-    fn spawn(ignore: sanitai_core::config::IgnoreMatcher) -> Self {
+    fn spawn(
+        ignore: sanitai_core::config::IgnoreMatcher,
+        paths_override: Option<Vec<PathBuf>>,
+    ) -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
         let cancel = Arc::new(AtomicBool::new(false));
         let cancel_thread = Arc::clone(&cancel);
-        std::thread::spawn(move || run_auto_scan_progress(tx, cancel_thread, ignore));
 
-        // Open the store eagerly so we can write the in-progress placeholder
-        // the moment the worker emits Plan. A failure here is non-fatal —
-        // the scan still runs, just without history persistence.
-        let store = match Store::open() {
-            Ok(s) => Some(s),
-            Err(e) => {
-                tracing::warn!("TUI history store open failed: {e}");
-                None
-            }
-        };
-
-        let scan_id = ulid::Ulid::new().to_string();
         let started_at_ns = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as i64)
             .unwrap_or(0);
+        // Ephemeral in-memory session ID (used only if user exports a JSON report).
+        let scan_id = format!("{:016x}", started_at_ns as u64);
+
+        std::thread::spawn(move || {
+            run_scan_progress(
+                scan_id,
+                started_at_ns,
+                tx,
+                cancel_thread,
+                ignore,
+                paths_override,
+            );
+        });
 
         Self {
             rx,
@@ -329,10 +341,6 @@ impl ScanProgress {
             plan_received: false,
             cancel_requested: false,
             current_file: None,
-            store,
-            scan_started: false,
-            scan_id,
-            started_at_ns,
         }
     }
 
@@ -341,89 +349,17 @@ impl ScanProgress {
         self.cancel_requested = true;
     }
 
-    /// Issue `begin_scan` once, the first time we have enough information
-    /// (which is now — scan_id and started_at_ns are pinned at spawn time).
-    /// We call this from `Plan` rather than `spawn` purely so the row's
-    /// `total_files` reflects the worker's discovery total. Persistence is
-    /// best-effort; failures are warned and ignored.
-    fn ensure_begin_scan(&mut self, total_files: usize) {
-        if self.scan_started {
-            return;
-        }
-        self.scan_started = true;
-        let Some(ref store) = self.store else {
-            return;
-        };
-        if let Err(e) = store.begin_scan(&BeginScanRecord {
-            scan_id: self.scan_id.clone(),
-            started_at_ns: self.started_at_ns,
-            project_name: None,
-            claude_account: None,
-            total_files: total_files as i64,
-            format: "tui".to_owned(),
-        }) {
-            tracing::warn!("TUI begin_scan failed: {e}");
-        }
-    }
-
-    /// Commit a single file's progress to the store. The TUI does not yet
-    /// know per-file findings (the worker only sends counts), so the
-    /// findings slice is always empty here — the actual `FindingRecord`s
-    /// are written by `commit_findings_at_finalize` when `Done` arrives.
-    /// This call still records the path and bumps total_files for the
-    /// recovery sweep / History view.
-    fn commit_file_progress(&self, path: &std::path::Path) {
-        let Some(ref store) = self.store else {
-            return;
-        };
-        // Skip our internal "<stdin>" sentinel and any non-utf8 paths
-        // gracefully — to_string_lossy is fine for display, and SQLite's
-        // TEXT type accepts the replaced bytes.
-        let p = path.to_string_lossy();
-        if let Err(e) = store.commit_file(&self.scan_id, &p, &[]) {
-            tracing::warn!("TUI commit_file (progress) failed: {e}");
-        }
-    }
-
-    /// Once the worker emits `Done`, write the actual findings into the
-    /// store grouped by file. `commit_file` is idempotent on path so the
-    /// progress callbacks above don't conflict with these enriched calls.
-    fn commit_findings_at_finalize(&self, summary: &ScanSummary) {
-        let Some(ref store) = self.store else {
-            return;
-        };
-        // Group findings by file path. ScanSummary keeps full Findings,
-        // not records, so we map them through `summary_finding_to_record`.
-        let mut by_path: std::collections::HashMap<String, Vec<FindingRecord>> =
-            std::collections::HashMap::new();
-        for f in &summary.findings {
-            let path = f.turn_id.0.to_string_lossy().into_owned();
-            by_path
-                .entry(path)
-                .or_default()
-                .push(summary_finding_to_record(f, &self.scan_id));
-        }
-        for (path, recs) in by_path {
-            if let Err(e) = store.commit_file(&self.scan_id, &path, &recs) {
-                tracing::warn!(path = %path, "TUI commit_file (finalize) failed: {e}");
-            }
-        }
-    }
-
     fn drain(&mut self) -> Option<ScanSummary> {
         while let Ok(ev) = self.rx.try_recv() {
             match ev {
                 ScanProgressEvent::Plan {
                     total_files,
                     total_bytes,
+                    project_name: _,
                 } => {
                     self.total_files = total_files;
                     self.total_bytes = total_bytes;
                     self.plan_received = true;
-                    // First moment we know the planned file count — open
-                    // the placeholder scans row so a kill before any file
-                    // is processed still leaves a recoverable record.
-                    self.ensure_begin_scan(total_files);
                 }
                 ScanProgressEvent::FileStart { path, size: _ } => {
                     self.current_file = Some(path);
@@ -439,11 +375,7 @@ impl ScanProgress {
                     self.findings_count = self.findings_count.saturating_add(findings);
                     self.push_tail(&path, size, findings, false);
                     self.record_sample();
-                    // Record per-file progress in the history store. Each
-                    // call is its own transaction so a force-kill mid-scan
-                    // still leaves rows for everything before this point.
-                    self.commit_file_progress(&path);
-                    self.current_file = None;
+                    self.current_file = Some(path);
                 }
                 ScanProgressEvent::FileSkipped { path, size } => {
                     self.processed_bytes = self.processed_bytes.saturating_add(size);
@@ -451,7 +383,6 @@ impl ScanProgress {
                     self.skipped_files = self.skipped_files.saturating_add(1);
                     self.push_tail(&path, size, 0, true);
                     self.record_sample();
-                    self.commit_file_progress(&path);
                     self.current_file = None;
                 }
                 ScanProgressEvent::Done(summary) => {
@@ -548,26 +479,27 @@ impl App {
             / 60;
         let line = NIX_LAUNCH_LINES[(minute as usize) % NIX_LAUNCH_LINES.len()];
 
-        // Read the last scan so we can label the footer with the previous result.
-        let last_scan_record = Store::open()
-            .ok()
-            .and_then(|s| s.recent_scans(1).ok())
-            .and_then(|mut v| v.pop());
-
-        let last_scan_label = last_scan_record.as_ref().map(|rec| {
-            let total = rec.findings_high + rec.findings_medium + rec.findings_low;
-            if total == 0 {
-                format!("Last scan: clean \u{00b7} {}ms", rec.duration_ms)
-            } else {
-                format!(
-                    "Last scan: {} HIGH \u{00b7} {} MED \u{00b7} {}ms",
-                    rec.findings_high, rec.findings_medium, rec.duration_ms
-                )
+        let cfg = match sanitai_core::config::load_config() {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!("config load failed, using defaults: {e}");
+                sanitai_core::config::SanitaiConfig::default()
             }
-        });
+        };
 
-        let app_settings = AppSettings::default();
-        let settings_screen = SettingsScreen::new(app_settings.clone());
+        let app_settings = AppSettings {
+            reveal_secrets: cfg.tui.reveal_secrets,
+            redact_mode: cfg.redact.mode,
+        };
+        let ignore_patterns = cfg.policy.ignore_patterns;
+        let enabled_detectors = cfg.scan.detectors;
+        let disabled_detectors = cfg.policy.disable_detectors;
+        let settings_screen = SettingsScreen::with_config(
+            app_settings.clone(),
+            ignore_patterns.clone(),
+            enabled_detectors.clone(),
+            disabled_detectors.clone(),
+        );
 
         Self {
             menu: Menu::new(),
@@ -575,22 +507,68 @@ impl App {
             current_tagline: line.to_owned(),
             banner: Banner::new(),
             last_scan: None,
-            last_scan_label,
+            last_scan_label: None,
             should_quit: false,
             results_scroll: 0,
             results_detail_open: false,
+            results_detail_scroll: 0,
             results_redact_prompt: None,
             results_ignore_prompt: None,
-            ignore_patterns: load_ignore_patterns(),
-            history_screen: None,
+            ignore_patterns,
+            enabled_detectors,
+            disabled_detectors,
             settings_screen,
             redact_screen: None,
             scan_progress: None,
             show_help: false,
+            help_scroll: 0,
             app_settings,
             filter: ResultsFilter::default(),
             suppressions: Suppressions::load(),
+            pending_terminal_editor: None,
         }
+    }
+
+    fn mascot_mood(&self) -> MascotMood {
+        match self.state {
+            AppState::Menu | AppState::Settings => MascotMood::Normal,
+            AppState::Scanning => MascotMood::Scanning,
+            AppState::Results => {
+                let visible = self
+                    .last_scan
+                    .as_ref()
+                    .map(|s| crate::results::visible_groups(s, Some(&self.filter)).len())
+                    .unwrap_or(0);
+                if visible == 0 {
+                    MascotMood::Clean
+                } else {
+                    MascotMood::Alert
+                }
+            }
+            AppState::Redact => match self.redact_screen.as_ref() {
+                Some(rs)
+                    if rs.phase == RedactPhase::Done
+                        && rs.last_result.as_ref().is_some_and(|r| r.success) =>
+                {
+                    MascotMood::Clean
+                }
+                Some(rs) if !rs.findings.is_empty() => MascotMood::Alert,
+                _ => MascotMood::Normal,
+            },
+        }
+    }
+
+    fn start_scan(&mut self, paths_override: Option<Vec<PathBuf>>) {
+        self.state = AppState::Scanning;
+        self.current_tagline = if paths_override.is_some() {
+            "Scanning target path\u{2026}".to_owned()
+        } else {
+            "On it.".to_owned()
+        };
+        self.scan_progress = Some(ScanProgress::spawn(
+            sanitai_core::config::IgnoreMatcher::new(&self.ignore_patterns),
+            paths_override,
+        ));
     }
 
     fn handle_key(&mut self, code: KeyCode) {
@@ -599,6 +577,21 @@ impl App {
             match code {
                 KeyCode::Char('?') | KeyCode::Esc | KeyCode::Char('q') => {
                     self.show_help = false;
+                    self.help_scroll = 0;
+                }
+                KeyCode::Char('j') | KeyCode::Down => {
+                    let max = HelpOverlay::row_count().saturating_sub(1);
+                    self.help_scroll = (self.help_scroll + 1).min(max);
+                }
+                KeyCode::Char('k') | KeyCode::Up => {
+                    self.help_scroll = self.help_scroll.saturating_sub(1);
+                }
+                KeyCode::PageDown => {
+                    let max = HelpOverlay::row_count().saturating_sub(1);
+                    self.help_scroll = (self.help_scroll + 8).min(max);
+                }
+                KeyCode::PageUp => {
+                    self.help_scroll = self.help_scroll.saturating_sub(8);
                 }
                 _ => {}
             }
@@ -606,14 +599,47 @@ impl App {
         }
 
         match self.state {
-            AppState::Menu => match code {
-                KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
-                KeyCode::Char('j') | KeyCode::Down => self.menu.move_down(),
-                KeyCode::Char('k') | KeyCode::Up => self.menu.move_up(),
-                KeyCode::Char('?') => self.show_help = true,
-                KeyCode::Enter => self.activate_selected(),
-                _ => {}
-            },
+            AppState::Menu => {
+                if self.menu.is_typing_path() {
+                    match code {
+                        KeyCode::Enter => {
+                            let raw = self.menu.path_input.clone().unwrap_or_default();
+                            match resolve_user_path(&raw) {
+                                None => {
+                                    self.menu.cancel_path_input();
+                                }
+                                Some(path) if path.exists() => {
+                                    let _ = self.menu.take_path_input();
+                                    self.start_scan(Some(vec![path]));
+                                }
+                                Some(path) => {
+                                    self.current_tagline =
+                                        format!("Path not found: {}", path.display());
+                                }
+                            }
+                        }
+                        KeyCode::Esc => {
+                            self.menu.cancel_path_input();
+                        }
+                        KeyCode::Backspace => self.menu.pop_path_char(),
+                        KeyCode::Char(c) => self.menu.push_path_char(c),
+                        _ => {}
+                    }
+                    return;
+                }
+                match code {
+                    KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
+                    KeyCode::Char('j') | KeyCode::Down => self.menu.move_down(),
+                    KeyCode::Char('k') | KeyCode::Up => self.menu.move_up(),
+                    KeyCode::Char('p') => self.menu.begin_path_input(),
+                    KeyCode::Char('?') => {
+                        self.help_scroll = 0;
+                        self.show_help = true;
+                    }
+                    KeyCode::Enter => self.activate_selected(),
+                    _ => {}
+                }
+            }
 
             AppState::Scanning => match code {
                 KeyCode::Char('q') | KeyCode::Esc => {
@@ -626,11 +652,6 @@ impl App {
             },
 
             AppState::Results => {
-                // Inline redact prompt absorbs every key while it's up — y
-                // confirms, n / Esc cancels, anything else is ignored. We
-                // peek before the regular dispatch so the user can't, e.g.,
-                // press `j` to move selection while the prompt thinks they
-                // mean "yes" about a different file.
                 if self.results_redact_prompt.is_some() {
                     match code {
                         KeyCode::Char('y') | KeyCode::Char('Y') => {
@@ -661,15 +682,14 @@ impl App {
 
                 match code {
                     KeyCode::Char('q') => {
-                        // q always exits the Results screen entirely. (Esc, by
-                        // contrast, only closes the detail pane when one is
-                        // open — see the Esc arm below.)
                         self.results_detail_open = false;
+                        self.results_detail_scroll = 0;
                         self.state = AppState::Menu;
                     }
                     KeyCode::Esc => {
                         if self.results_detail_open {
                             self.results_detail_open = false;
+                            self.results_detail_scroll = 0;
                         } else {
                             self.state = AppState::Menu;
                         }
@@ -684,33 +704,107 @@ impl App {
                                     .saturating_sub(1)
                             })
                             .unwrap_or(0);
-                        self.results_scroll = (self.results_scroll + 1).min(max);
+                        let next = (self.results_scroll + 1).min(max);
+                        if next != self.results_scroll {
+                            self.results_scroll = next;
+                            self.results_detail_scroll = 0;
+                        }
                     }
                     KeyCode::Char('k') | KeyCode::Up => {
-                        self.results_scroll = self.results_scroll.saturating_sub(1);
+                        let prev = self.results_scroll.saturating_sub(1);
+                        if prev != self.results_scroll {
+                            self.results_scroll = prev;
+                            self.results_detail_scroll = 0;
+                        }
+                    }
+                    KeyCode::Char('J') => {
+                        if self.results_detail_open {
+                            self.results_detail_scroll =
+                                self.results_detail_scroll.saturating_add(1);
+                        }
+                    }
+                    KeyCode::Char('K') => {
+                        if self.results_detail_open {
+                            self.results_detail_scroll =
+                                self.results_detail_scroll.saturating_sub(1);
+                        }
+                    }
+                    KeyCode::PageDown => {
+                        if self.results_detail_open {
+                            self.results_detail_scroll =
+                                self.results_detail_scroll.saturating_add(6);
+                        }
+                    }
+                    KeyCode::PageUp => {
+                        if self.results_detail_open {
+                            self.results_detail_scroll =
+                                self.results_detail_scroll.saturating_sub(6);
+                        }
                     }
                     KeyCode::Enter => {
-                        // Toggle the detail pane for the currently-selected row.
-                        // Pressing Enter again (or Esc) closes it.
                         self.results_detail_open = !self.results_detail_open;
+                        self.results_detail_scroll = 0;
                     }
-                    KeyCode::Char('?') => self.show_help = true,
+                    KeyCode::Char('v') => {
+                        self.app_settings.reveal_secrets = !self.app_settings.reveal_secrets;
+                        self.settings_screen.settings.reveal_secrets =
+                            self.app_settings.reveal_secrets;
+                        if !self.results_detail_open {
+                            self.results_detail_open = true;
+                            self.results_detail_scroll = 0;
+                        }
+                        self.current_tagline = if self.app_settings.reveal_secrets {
+                            "Secret values revealed (v to mask).".to_owned()
+                        } else {
+                            "Secret values masked.".to_owned()
+                        };
+                    }
+                    KeyCode::Char('?') => {
+                        self.help_scroll = 0;
+                        self.show_help = true;
+                    }
                     KeyCode::Char('e') => {
-                        // Export stub — feature pending.
-                        self.current_tagline = "Export coming soon.".to_owned();
+                        self.export_json_report();
                     }
                     KeyCode::Tab => {
-                        // Tab toggles the show-all-context filter. We previously
-                        // double-bound this to `f`, but `f` now carries the
-                        // suppression action — Tab is the only filter shortcut.
                         self.filter.show_all_context = !self.filter.show_all_context;
                         self.results_scroll = 0;
+                        self.results_detail_scroll = 0;
+                    }
+                    KeyCode::Char('a') => {
+                        if let Some(ref summary) = self.last_scan {
+                            let providers = crate::results::distinct_providers(summary);
+                            if providers.is_empty() {
+                                self.filter.provider_filter = None;
+                            } else {
+                                let next = match self.filter.provider_filter.as_deref() {
+                                    None => Some(providers[0].to_owned()),
+                                    Some(cur) => {
+                                        let pos = providers.iter().position(|p| *p == cur);
+                                        match pos {
+                                            Some(idx) if idx + 1 < providers.len() => {
+                                                Some(providers[idx + 1].to_owned())
+                                            }
+                                            _ => None,
+                                        }
+                                    }
+                                };
+                                self.filter.provider_filter = next;
+                                self.current_tagline = match self.filter.provider_filter.as_deref()
+                                {
+                                    Some(p) => format!("Filter: {p} only (a to cycle)"),
+                                    None => "Filter: all AI providers".to_owned(),
+                                };
+                            }
+                            self.results_scroll = 0;
+                            self.results_detail_scroll = 0;
+                        }
                     }
                     KeyCode::Char('f') => self.toggle_selected_suppression(),
                     KeyCode::Char('g') => {
-                        // Toggle one-row-per-secret vs one-row-per-occurrence.
                         self.filter.show_every_occurrence = !self.filter.show_every_occurrence;
                         self.results_scroll = 0;
+                        self.results_detail_scroll = 0;
                     }
                     KeyCode::Char('o') => self.open_selected_in_editor(),
                     KeyCode::Char('c') => self.copy_selected_fingerprint(),
@@ -719,58 +813,28 @@ impl App {
                     KeyCode::Char('1') => {
                         self.filter.min_confidence = Some(Confidence::High);
                         self.results_scroll = 0;
+                        self.results_detail_scroll = 0;
                     }
                     KeyCode::Char('2') => {
                         self.filter.min_confidence = Some(Confidence::Medium);
                         self.results_scroll = 0;
+                        self.results_detail_scroll = 0;
                     }
                     KeyCode::Char('3') => {
                         self.filter.min_confidence = Some(Confidence::Low);
                         self.results_scroll = 0;
+                        self.results_detail_scroll = 0;
                     }
                     KeyCode::Char('0') => {
                         self.filter.min_confidence = None;
                         self.results_scroll = 0;
+                        self.results_detail_scroll = 0;
                     }
                     _ => {}
                 }
             }
 
-            AppState::History => {
-                // Two-phase dispatch: while the user is typing a filter (`/`)
-                // every printable goes into the filter buffer; otherwise we
-                // honour the History screen's nav keys plus Enter-to-load.
-                //
-                // Enter is intentionally split between the two phases —
-                // inside filter mode it commits the filter; outside it
-                // promotes the highlighted scan into the Results view.
-                if let Some(hs) = self.history_screen.as_mut() {
-                    if hs.filtering {
-                        match code {
-                            KeyCode::Esc => hs.end_filter(),
-                            KeyCode::Enter => hs.end_filter(),
-                            KeyCode::Backspace => hs.pop_filter_char(),
-                            KeyCode::Char(c) => hs.push_filter_char(c),
-                            _ => {}
-                        }
-                    } else {
-                        match code {
-                            KeyCode::Char('q') | KeyCode::Esc => {
-                                self.state = AppState::Menu;
-                            }
-                            KeyCode::Char('j') | KeyCode::Down => hs.move_down(),
-                            KeyCode::Char('k') | KeyCode::Up => hs.move_up(),
-                            KeyCode::Char('/') => hs.start_filter(),
-                            KeyCode::Char('?') => self.show_help = true,
-                            KeyCode::Enter => self.load_selected_history_scan(),
-                            _ => {}
-                        }
-                    }
-                }
-            }
-
             AppState::Settings => {
-                // While typing an ignore pattern every printable key is text.
                 if self.settings_screen.is_typing() {
                     match code {
                         KeyCode::Enter => {
@@ -787,7 +851,6 @@ impl App {
                 }
                 match code {
                     KeyCode::Char('q') | KeyCode::Esc => {
-                        // Sync settings back to app before leaving.
                         self.app_settings = self.settings_screen.settings.clone();
                         self.state = AppState::Menu;
                     }
@@ -806,8 +869,28 @@ impl App {
                             self.ignore_patterns.retain(|x| x != &p);
                         }
                     }
-                    KeyCode::Char(' ') | KeyCode::Enter => self.settings_screen.toggle_selected(),
-                    KeyCode::Char('?') => self.show_help = true,
+                    KeyCode::Char(' ') | KeyCode::Enter => {
+                        if self.settings_screen.toggle_selected() {
+                            self.app_settings = self.settings_screen.settings.clone();
+                            match sanitai_core::config::save_tui_settings(
+                                self.app_settings.redact_mode,
+                                self.app_settings.reveal_secrets,
+                            ) {
+                                Ok(path) => {
+                                    self.settings_screen.general_status =
+                                        format!("Saved to {}", path.display());
+                                }
+                                Err(e) => {
+                                    tracing::warn!("save_tui_settings failed: {e}");
+                                    self.settings_screen.general_status = format!("Not saved: {e}");
+                                }
+                            }
+                        }
+                    }
+                    KeyCode::Char('?') => {
+                        self.help_scroll = 0;
+                        self.show_help = true;
+                    }
                     _ => {}
                 }
             }
@@ -822,12 +905,15 @@ impl App {
                             KeyCode::Char('j') | KeyCode::Down => rs.move_down(),
                             KeyCode::Char('k') | KeyCode::Up => rs.move_up(),
                             KeyCode::Enter => rs.begin_confirm(),
-                            KeyCode::Char('?') => self.show_help = true,
+                            KeyCode::Char('?') => {
+                                self.help_scroll = 0;
+                                self.show_help = true;
+                            }
                             _ => {}
                         },
                         RedactPhase::Confirm => match code {
                             KeyCode::Char('y') | KeyCode::Char('Y') => {
-                                rs.execute_redact(self.app_settings.redact_mode.clone())
+                                rs.execute_redact(self.app_settings.redact_mode, &self.suppressions)
                             }
                             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
                                 rs.cancel_confirm()
@@ -835,7 +921,6 @@ impl App {
                             _ => {}
                         },
                         RedactPhase::Done => {
-                            // Any key returns to the list so the user can redact more files.
                             rs.phase = RedactPhase::List;
                         }
                     }
@@ -907,31 +992,69 @@ impl App {
             self.current_tagline = "No finding selected.".to_owned();
             return;
         };
-        // Prefer the parser-computed source line; fall back to turn_idx+1
-        // for tree-structured exports (ChatGPT JSON, Cursor SQLite) where
-        // each turn is roughly one line of the JSONL it would have been if
-        // the export had been line-oriented.
+        let path = finding.turn_id.0.as_ref().clone();
+        if open_in_editor::is_binary_db_path(&path) {
+            self.current_tagline =
+                "Cannot open binary SQLite database in a text editor \u{2014} press v to preview."
+                    .to_owned();
+            return;
+        }
         let line = match finding.line_in_file {
             Some(n) => n as usize,
             None => finding.turn_id.1.saturating_add(1),
         };
-        let path = finding.turn_id.0.as_ref().clone();
         match open_in_editor::resolve(&path, line, &ProcessEnv, &open_in_editor::ProcessWhich) {
-            EditorResolution::Spawn(argv) => match open_in_editor::spawn(&argv) {
-                Ok(()) => {
-                    let display_bin = argv.first().cloned().unwrap_or_default();
-                    self.current_tagline = format!("Opened in {}.", basename(&display_bin));
+            EditorResolution::Spawn(argv) => {
+                if open_in_editor::is_terminal_editor(&argv) {
+                    self.pending_terminal_editor = Some(argv);
+                } else {
+                    match open_in_editor::spawn(&argv) {
+                        Ok(()) => {
+                            let display_bin = argv.first().cloned().unwrap_or_default();
+                            self.current_tagline = format!("Opened in {}.", basename(&display_bin));
+                        }
+                        Err(e) => {
+                            tracing::warn!("editor spawn failed: {e}");
+                            let display_bin = argv.first().cloned().unwrap_or_default();
+                            self.current_tagline =
+                                format!("Could not launch {}: {e}", basename(&display_bin));
+                        }
+                    }
                 }
-                Err(e) => {
-                    tracing::warn!("editor spawn failed: {e}");
-                    let display_bin = argv.first().cloned().unwrap_or_default();
-                    self.current_tagline =
-                        format!("Could not launch {}: {e}", basename(&display_bin));
-                }
-            },
+            }
             EditorResolution::NoEditor => {
                 self.current_tagline =
                     "No editor found. Set $VISUAL or install code/cursor/subl/vim.".to_owned();
+            }
+        }
+    }
+
+    fn export_json_report(&mut self) {
+        let Some(ref summary) = self.last_scan else {
+            self.current_tagline = "Run a scan first before exporting a report.".to_owned();
+            return;
+        };
+        let dir = match std::env::current_dir() {
+            Ok(d) => d,
+            Err(e) => {
+                self.current_tagline = format!("Cannot determine working directory: {e}");
+                return;
+            }
+        };
+        match write_json_report(summary, &self.suppressions, &dir) {
+            Ok(path) => {
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("report.json");
+                self.current_tagline = format!(
+                    "Exported JSON report to {name} ({} findings, no raw secrets).",
+                    summary.findings.len()
+                );
+            }
+            Err(e) => {
+                tracing::warn!("JSON report export failed: {e}");
+                self.current_tagline = format!("Export failed: {e}");
             }
         }
     }
@@ -1037,31 +1160,34 @@ impl App {
             return;
         }
         let file = finding.turn_id.0.as_ref().clone();
-        // Count every finding in `last_scan` that points at this same file.
-        // We deliberately ignore `self.filter` here — redacting a file
-        // should remove every finding the redactor knows about, not just
-        // the ones the user happens to be displaying right now.
         let finding_count = self
             .last_scan
             .as_ref()
             .map(|s| {
                 s.findings
                     .iter()
-                    .filter(|f| f.turn_id.0.as_ref() == &file)
+                    .filter(|f| {
+                        f.turn_id.0.as_ref() == &file
+                            && !f.matched_raw.is_empty()
+                            && !self.suppressions.is_suppressed(&f.fingerprint_hex())
+                    })
                     .count()
             })
             .unwrap_or(0);
+        if finding_count == 0 {
+            self.current_tagline =
+                "All findings in that file are suppressed \u{2014} nothing to redact.".to_owned();
+            return;
+        }
         self.results_redact_prompt = Some(ResultsRedactPrompt {
             file,
             finding_count,
         });
     }
 
-    /// Run the redactor on the prompted file using `app_settings.redact_mode`,
-    /// write `<file>.sanitized`, then return to the Results view with a
-    /// tagline that summarises what happened. Failures (read / write / no
-    /// findings) all surface as taglines rather than overlays so the user
-    /// stays oriented.
+    /// Run format-safe `sanitai_redactor::redact_file` on the prompted file using
+    /// `app_settings.redact_mode`, excluding suppressed findings, and writing
+    /// `<file>.sanitized`.
     fn execute_results_redact(&mut self) {
         let Some(prompt) = self.results_redact_prompt.take() else {
             return;
@@ -1071,192 +1197,99 @@ impl App {
             return;
         };
 
-        // Collect the findings to redact — every finding whose `turn_id.0`
-        // matches the prompt's file. Cloned so we don't keep a borrow on
-        // `self.last_scan` while we mutate other fields.
         let file_findings: Vec<sanitai_core::finding::Finding> = summary
             .findings
             .iter()
-            .filter(|f| f.turn_id.0.as_ref() == &prompt.file)
+            .filter(|f| {
+                f.turn_id.0.as_ref() == &prompt.file
+                    && !f.matched_raw.is_empty()
+                    && !self.suppressions.is_suppressed(&f.fingerprint_hex())
+            })
             .cloned()
             .collect();
 
         if file_findings.is_empty() {
-            self.current_tagline = "No findings in that file to redact.".to_owned();
+            self.current_tagline = "No active findings in that file to redact.".to_owned();
             return;
         }
-
-        let content = match std::fs::read_to_string(&prompt.file) {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::warn!(path = %prompt.file.display(), "redact read failed: {e}");
-                self.current_tagline = format!("Cannot read source file: {}", e);
-                return;
-            }
-        };
-
-        let mut redactor = sanitai_redactor::Redactor::new(self.app_settings.redact_mode.clone());
-        let redacted = redactor.redact(&content, &file_findings);
 
         let mut out_path = prompt.file.as_os_str().to_owned();
         out_path.push(".sanitized");
         let out_path = PathBuf::from(out_path);
 
-        match std::fs::write(&out_path, redacted.as_bytes()) {
-            Ok(()) => {
+        let mut redactor = sanitai_redactor::Redactor::new(self.app_settings.redact_mode);
+        match sanitai_redactor::redact_file(&prompt.file, &out_path, &file_findings, &mut redactor)
+        {
+            Ok(report) => {
                 let basename = out_path
                     .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or("output");
+                let n = report.replacements;
                 self.current_tagline = format!(
                     "Wrote {} redaction{} to {}.",
-                    prompt.finding_count,
-                    if prompt.finding_count == 1 { "" } else { "s" },
+                    n,
+                    if n == 1 { "" } else { "s" },
                     basename
                 );
             }
             Err(e) => {
-                tracing::warn!(path = %out_path.display(), "redact write failed: {e}");
-                self.current_tagline = format!("Cannot write redacted file: {}", e);
+                tracing::warn!(path = %prompt.file.display(), "redact_file failed: {e}");
+                self.current_tagline = format_redact_error(&e);
             }
         }
-    }
-
-    /// Promote the currently-highlighted History row into the Results view.
-    ///
-    /// Reads the selected `ScanRecord` from `history_screen`, opens the
-    /// real history store, and dispatches to `load_history_scan_from_store`.
-    /// Split this way so tests can exercise the reconstruction logic against
-    /// a tempfile-backed `Store` without touching the user's real DB.
-    fn load_selected_history_scan(&mut self) {
-        // Snapshot the selected record so we drop the borrow on
-        // `history_screen` before mutating `self.last_scan` etc.
-        let selected: Option<ScanRecord> = self.history_screen.as_ref().and_then(|hs| {
-            hs.filtered_records()
-                .get(hs.selected)
-                .map(|rec| (*rec).clone())
-        });
-        let Some(record) = selected else {
-            self.current_tagline = "No scan selected.".to_owned();
-            return;
-        };
-
-        let store = match Store::open() {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::warn!("history reload: store open failed: {e}");
-                self.current_tagline = "Cannot open history store.".to_owned();
-                return;
-            }
-        };
-
-        self.load_history_scan_from_store(&store, record);
-    }
-
-    /// Reconstruct a `ScanSummary` from `record` + the persisted findings in
-    /// `store`, install it as `last_scan`, and transition to Results.
-    ///
-    /// Surfaces failures (missing findings, etc.) as a tagline so the user
-    /// stays oriented in History rather than landing in a half-loaded
-    /// Results view. Pulled out of `load_selected_history_scan` so tests can
-    /// drive it against a tempfile-backed Store.
-    fn load_history_scan_from_store(&mut self, store: &Store, record: ScanRecord) {
-        let records = match store.findings_for_scan(&record.scan_id) {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::warn!(
-                    scan_id = %record.scan_id,
-                    "history reload: findings_for_scan failed: {e}",
-                );
-                self.current_tagline = "Cannot load findings for that scan.".to_owned();
-                return;
-            }
-        };
-
-        let findings: Vec<Finding> = records.into_iter().map(finding_record_to_finding).collect();
-
-        // Build a ScanSummary shell from the record. We don't have the
-        // original file paths cheaply (they live in scan_files but we don't
-        // surface that as a public Store API); leaving `paths` empty is
-        // fine — the Results widget reads `findings`, totals, and duration.
-        let summary = ScanSummary {
-            scan_id: record.scan_id.clone(),
-            started_at_ns: record.started_at_ns,
-            total_files: record.total_files as usize,
-            total_turns: record.total_turns as usize,
-            findings_high: record.findings_high as usize,
-            findings_medium: record.findings_medium as usize,
-            findings_low: record.findings_low as usize,
-            duration_ms: record.duration_ms as u64,
-            paths: Vec::new(),
-            findings,
-            cancelled: record.cancelled,
-            ignored_files: 0,
-        };
-
-        let scan_id_short: String = record.scan_id.chars().take(8).collect();
-        let finding_count = summary.findings.len();
-        self.current_tagline = format!(
-            "Loaded scan {} \u{00b7} {} findings",
-            scan_id_short, finding_count
-        );
-
-        self.last_scan = Some(summary);
-        self.results_scroll = 0;
-        self.results_detail_open = false;
-        self.results_redact_prompt = None;
-        self.state = AppState::Results;
     }
 
     fn activate_selected(&mut self) {
         match self.menu.selected_item() {
             Some(MenuItem::Scan) => {
-                self.state = AppState::Scanning;
-                self.current_tagline = "On it.".to_owned();
-                self.scan_progress = Some(ScanProgress::spawn(
-                    sanitai_core::config::IgnoreMatcher::new(&self.ignore_patterns),
-                ));
+                self.start_scan(None);
             }
-            Some(MenuItem::History) => {
-                // Lazily load history from the store each time we open it.
-                // A store error must not masquerade as "no scans yet".
-                let records = match Store::open().and_then(|s| s.recent_scans(200)) {
-                    Ok(r) => r,
-                    Err(e) => {
-                        tracing::warn!("history load failed: {e}");
-                        self.current_tagline = format!("Could not read history: {e}");
-                        Vec::new()
-                    }
-                };
-                self.history_screen = Some(HistoryScreen::new(records));
-                self.state = AppState::History;
+            Some(MenuItem::ScanPath) => {
+                self.menu.begin_path_input();
+            }
+            Some(MenuItem::Results) => {
+                if let Some(ref s) = self.last_scan {
+                    self.results_detail_open = !s.findings.is_empty();
+                    self.results_detail_scroll = 0;
+                    self.state = AppState::Results;
+                } else {
+                    self.current_tagline = "Run a scan first.".to_owned();
+                }
             }
             Some(MenuItem::Scrub) => {
-                // Navigate to the Redact screen.
-                // If there's a recent scan with findings use those; otherwise start empty.
                 let findings = self
                     .last_scan
                     .as_ref()
-                    .map(|s| s.findings.clone())
+                    .map(|s| {
+                        s.findings
+                            .iter()
+                            .filter(|f| !self.suppressions.is_suppressed(&f.fingerprint_hex()))
+                            .cloned()
+                            .collect()
+                    })
                     .unwrap_or_default();
-                self.redact_screen = Some(RedactScreen::new(findings));
+                self.redact_screen = Some(RedactScreen::with_mode(
+                    findings,
+                    self.app_settings.redact_mode,
+                ));
                 self.state = AppState::Redact;
             }
             Some(MenuItem::Settings) => {
-                // Sync current app_settings (and the live ignore list) into
-                // the screen before opening.
-                self.settings_screen = SettingsScreen::with_ignore_patterns(
+                self.settings_screen = SettingsScreen::with_config(
                     self.app_settings.clone(),
                     self.ignore_patterns.clone(),
+                    self.enabled_detectors.clone(),
+                    self.disabled_detectors.clone(),
                 );
                 self.state = AppState::Settings;
             }
             Some(MenuItem::Help) => {
+                self.help_scroll = 0;
                 self.show_help = true;
             }
             Some(MenuItem::Report) => {
-                // Stub — report is a future keyboard shortcut on the Results screen.
-                self.current_tagline = "Export coming soon.".to_owned();
+                self.export_json_report();
             }
             Some(MenuItem::Quit) => {
                 self.should_quit = true;
@@ -1266,8 +1299,8 @@ impl App {
     }
 
     /// Called once the worker has emitted its terminal `Done` event. Updates
-    /// tagline, footer label, flushes findings + finalize_scan to the
-    /// history store, and transitions to the Results screen.
+    /// tagline and footer label in RAM (never persists scan results to disk)
+    /// and transitions to the Results screen.
     fn finalize_scan(&mut self, summary: ScanSummary) {
         let total = summary.findings_high + summary.findings_medium + summary.findings_low;
         if summary.cancelled {
@@ -1278,41 +1311,31 @@ impl App {
             ));
         } else if total == 0 {
             self.current_tagline = "Clean. Sleep well.".to_owned();
-            self.last_scan_label = Some(format!(
-                "Last scan: clean \u{00b7} {}ms \u{00b7} {} files",
-                summary.duration_ms, summary.total_files
+            self.last_scan_label = Some(format_last_scan_label(
+                0,
+                0,
+                0,
+                summary.duration_ms,
+                Some(summary.total_files),
             ));
         } else {
             self.current_tagline = format!("Found {}. Look at this.", total);
-            self.last_scan_label = Some(format!(
-                "Last scan: {} HIGH \u{00b7} {} MED \u{00b7} {}ms",
-                summary.findings_high, summary.findings_medium, summary.duration_ms
+            self.last_scan_label = Some(format_last_scan_label(
+                summary.findings_high,
+                summary.findings_medium,
+                summary.findings_low,
+                summary.duration_ms,
+                Some(summary.total_files),
             ));
         }
 
-        // Flush per-file findings then mark the row complete. begin_scan
-        // and per-file commit_file calls already ran via the drain path,
-        // so this just enriches existing rows with finding records and
-        // flips `complete = 1`.
-        if let Some(ref sp) = self.scan_progress {
-            sp.commit_findings_at_finalize(&summary);
-            if let Some(ref store) = sp.store {
-                if let Err(e) = store.finalize_scan(
-                    &sp.scan_id,
-                    &FinalizeScanInput {
-                        duration_ms: summary.duration_ms as i64,
-                        total_turns: summary.total_turns as i64,
-                        exit_code: 0,
-                        cancelled: summary.cancelled,
-                    },
-                ) {
-                    tracing::warn!("TUI finalize_scan failed: {e}");
-                }
-            }
-        }
-
+        let has_findings = !summary.findings.is_empty();
+        self.filter.provider_filter = None;
         self.results_scroll = 0;
+        self.results_detail_open = has_findings;
+        self.results_detail_scroll = 0;
         self.last_scan = Some(summary);
+        self.menu.set_has_results(true);
         self.scan_progress = None;
         self.state = AppState::Results;
     }
@@ -1326,198 +1349,6 @@ fn basename(s: &str) -> String {
         .and_then(|n| n.to_str())
         .unwrap_or(s)
         .to_owned()
-}
-
-/// Convert one in-memory `Finding` into a `FindingRecord` for SQLite. Used
-/// by `ScanProgress::commit_findings_at_finalize`. The caller is responsible
-/// for grouping by `file_path` so the per-file `commit_file` API receives
-/// a tight bundle.
-fn summary_finding_to_record(f: &sanitai_core::finding::Finding, scan_id: &str) -> FindingRecord {
-    FindingRecord {
-        scan_id: scan_id.to_owned(),
-        detector_id: f.detector_id.to_owned(),
-        file_path: f.turn_id.0.to_string_lossy().into_owned(),
-        turn_idx: f.turn_id.1 as i64,
-        confidence: match f.confidence {
-            Confidence::High => "high".to_owned(),
-            Confidence::Medium => "medium".to_owned(),
-            Confidence::Low => "low".to_owned(),
-        },
-        transforms: serde_json::to_string(
-            &f.transform
-                .0
-                .iter()
-                .map(|t| format!("{t:?}").to_lowercase())
-                .collect::<Vec<_>>(),
-        )
-        .unwrap_or_else(|_| "[]".to_owned()),
-        synthetic: f.synthetic,
-        role: f.role.as_ref().map(|r| format!("{r:?}").to_lowercase()),
-        category: Some(format!("{:?}", f.category).to_lowercase()),
-        entropy_score: Some(f.entropy_score),
-        context_class: Some(context_class_str(&f.context_class).to_owned()),
-        secret_hash: None,
-        // v4 fields: persisted so the History → Results reload path can
-        // reconstruct an actionable display row without ever storing the
-        // secret value itself.
-        line_in_file: f.line_in_file.map(|n| n as i64),
-        fingerprint: Some(f.fingerprint_hex()),
-        byte_start: Some(f.byte_range.start as i64),
-        byte_end: Some(f.byte_range.end as i64),
-        excerpt: Some(f.excerpt.clone()),
-    }
-}
-
-/// Reconstruct an in-memory `Finding` from a stored `FindingRecord`.
-///
-/// The opposite of `summary_finding_to_record`. Used by
-/// `App::load_selected_history_scan` to populate a `ScanSummary` shell so
-/// the Results widget can render a historical scan with the same UX as a
-/// live one.
-///
-/// Five fields don't survive the round-trip:
-///   - `matched_raw` — we deliberately never persist secret values, so the
-///     reconstructed finding holds an empty string. The Results detail pane
-///     special-cases empty-match-with-reveal-on by showing
-///     "[not stored — historical scan]".
-///   - `transform: TransformChain::default()` — the transforms text we
-///     persisted is human-readable JSON, not the original enum chain. Round-
-///     tripping it cleanly would mean re-parsing names back to variants for
-///     a display-only field. We leave it default; the detail pane shows
-///     "(none)" which is honest.
-///   - `span_kind: SpanKind::Single` — we don't persist span kind details.
-///   - `synthetic: false` — only matters for the synthetic filter on live
-///     scans; reconstructed historical findings never participate in that
-///     filter.
-///   - `entropy_score` — we do round-trip this from the persisted column
-///     when it's `Some`, defaulting to 0.0 when null.
-fn finding_record_to_finding(rec: FindingRecord) -> Finding {
-    use std::path::PathBuf;
-    use std::sync::Arc;
-
-    // Finding's `detector_id` is `&'static str`. We persist arbitrary detector
-    // ids as TEXT, so on reload we leak each unique id into 'static. The
-    // number of distinct detector_ids in any session is bounded by the
-    // detector registry (~30) plus whatever's in history (~30 again at
-    // worst), so the leak is fixed-cost in practice — same trade-off the
-    // redact-from-Results path already accepts.
-    let detector_id: &'static str = Box::leak(rec.detector_id.into_boxed_str());
-
-    let confidence = match rec.confidence.as_str() {
-        "high" => Confidence::High,
-        "medium" => Confidence::Medium,
-        // "low" or anything we don't recognise — default Low so the row
-        // still renders rather than crashing on a stale enum value.
-        _ => Confidence::Low,
-    };
-
-    // Role round-trip: persisted as the snake_case Debug form
-    // ("user", "assistant", "system", "tool"). Anything else → None.
-    let role = rec.role.as_deref().and_then(|s| match s {
-        "user" => Some(Role::User),
-        "assistant" => Some(Role::Assistant),
-        "system" => Some(Role::System),
-        "tool" => Some(Role::Tool),
-        _ => None,
-    });
-
-    // Category round-trip — default to Secret on anything we don't
-    // recognise. Category is display-only here, so a wrong default just
-    // means the detail pane reads "secret" for an old / unknown category.
-    let category = rec
-        .category
-        .as_deref()
-        .map(|s| match s {
-            "secret" => Category::Secret,
-            "credential" => Category::Credential,
-            "pii" => Category::Pii,
-            "pci" => Category::Pci,
-            "highentropy" | "high_entropy" => Category::HighEntropy,
-            _ => Category::Secret,
-        })
-        .unwrap_or(Category::Secret);
-
-    let context_class = rec
-        .context_class
-        .as_deref()
-        .map(|s| match s {
-            "real_paste" | "realpaste" => ContextClass::RealPaste,
-            "educational" => ContextClass::Educational,
-            "documentation_quote" | "documentationquote" | "docquote" => {
-                ContextClass::DocumentationQuote
-            }
-            "model_hallucination" | "modelhallucination" | "halluc" => {
-                ContextClass::ModelHallucination
-            }
-            "test_value" | "testvalue" => ContextClass::TestValue,
-            _ => ContextClass::Unclassified,
-        })
-        .unwrap_or(ContextClass::Unclassified);
-
-    let byte_start = rec.byte_start.unwrap_or(0).max(0) as usize;
-    let byte_end = rec.byte_end.unwrap_or(0).max(0) as usize;
-    let byte_range = byte_start..byte_end;
-
-    let fingerprint = rec
-        .fingerprint
-        .as_deref()
-        .map(fingerprint_from_hex)
-        .unwrap_or([0; 4]);
-
-    let line_in_file = rec.line_in_file.and_then(|n| u32::try_from(n).ok());
-
-    let path = PathBuf::from(rec.file_path);
-    let turn_id = (Arc::new(path), rec.turn_idx.max(0) as usize);
-
-    Finding {
-        turn_id,
-        detector_id,
-        byte_range,
-        // We never persist the secret value. Empty `matched_raw` is the
-        // load-bearing signal that this is a historical row — the R-redact
-        // path uses it to refuse, and the detail pane swaps the Match row
-        // for "[not stored — historical scan]" when the user has reveal on.
-        matched_raw: String::new(),
-        transform: TransformChain::default(),
-        confidence,
-        span_kind: SpanKind::Single,
-        synthetic: false,
-        role,
-        category,
-        entropy_score: rec.entropy_score.unwrap_or(0.0),
-        context_class,
-        fingerprint,
-        line_in_file,
-        excerpt: rec.excerpt.unwrap_or_default(),
-    }
-}
-
-/// Parse an 8-char lowercase hex fingerprint back into 4 bytes.
-///
-/// Tolerant: any non-hex character or unexpected length yields `[0; 4]`,
-/// which renders as `00000000` and lets the Results widget keep going.
-/// This pairs with `Finding::fingerprint_hex` which always emits exactly
-/// 8 lowercase hex characters.
-fn fingerprint_from_hex(s: &str) -> [u8; 4] {
-    if s.len() != 8 {
-        return [0; 4];
-    }
-    let mut out = [0u8; 4];
-    for (i, byte_chunk) in s.as_bytes().chunks(2).enumerate() {
-        if i >= 4 {
-            break;
-        }
-        let hi = match (byte_chunk[0] as char).to_digit(16) {
-            Some(v) => v as u8,
-            None => return [0; 4],
-        };
-        let lo = match (byte_chunk[1] as char).to_digit(16) {
-            Some(v) => v as u8,
-            None => return [0; 4],
-        };
-        out[i] = (hi << 4) | lo;
-    }
-    out
 }
 
 /// Render the inline `R` confirmation prompt at the bottom of the Results
@@ -1554,7 +1385,7 @@ fn render_results_redact_prompt(area: Rect, buf: &mut Buffer, prompt: &ResultsRe
     buf.set_string(
         area.left(),
         row,
-        text,
+        clip_str(&text, area.width as usize),
         Style::default().fg(COLOR_WARN).add_modifier(Modifier::BOLD),
     );
 }
@@ -1587,32 +1418,34 @@ fn render_results_ignore_prompt(area: Rect, buf: &mut Buffer, prompt: &ResultsIg
     buf.set_string(
         area.left(),
         row,
-        text,
+        clip_str(&text, area.width as usize),
         Style::default().fg(COLOR_WARN).add_modifier(Modifier::BOLD),
     );
 }
 
-/// Render the footer bar.
+/// Render the Menu screen's bottom footer bar (never rendered on sub-screens,
+/// which each draw their own dedicated footer).
 fn render_footer(area: Rect, buf: &mut Buffer, last_scan: Option<&str>) {
     buf.set_style(area, Style::default().bg(COLOR_BG).fg(COLOR_MUTED));
+    if area.height == 0 || area.width == 0 {
+        return;
+    }
 
     let hints =
-        "\u{2191}\u{2193}/jk navigate \u{2502} Enter select \u{2502} q quit \u{2502} ? help \u{2502} Esc quit";
+        "  \u{2191}\u{2193}/jk navigate \u{2502} Enter select \u{2502} p path \u{2502} ? help \u{2502} q quit";
+    let hints_clipped = clip_str(hints, area.width as usize);
     buf.set_string(
         area.left(),
         area.top(),
-        hints,
+        hints_clipped,
         Style::default().fg(COLOR_MUTED),
     );
 
     if let Some(label) = last_scan {
-        let label_len = label.len() as u16;
-        if label_len
-            .saturating_add(hints.len() as u16)
-            .saturating_add(4)
-            < area.width
-        {
-            let x = area.right().saturating_sub(label_len + 1);
+        let label_w = display_width(label) as u16;
+        let hints_w = display_width(hints_clipped) as u16;
+        if label_w.saturating_add(hints_w).saturating_add(4) < area.width {
+            let x = area.right().saturating_sub(label_w + 1);
             buf.set_string(x, area.top(), label, Style::default().fg(COLOR_FOCUS));
         }
     }
@@ -1806,44 +1639,41 @@ fn install_panic_hook() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = disable_raw_mode();
-        let _ = execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture);
+        let _ = execute!(io::stdout(), LeaveAlternateScreen);
         default_hook(info);
     }));
 }
 
-/// Public entry point called from sanitai-cli.
+/// Public entry point called from sanitai-cli (`sanitai tui`).
 pub fn run() -> Result<()> {
+    run_with_paths(Vec::new())
+}
+
+/// Public entry point that immediately launches a custom-path scan when
+/// `initial_paths` is non-empty (`sanitai tui [PATH...]`).
+pub fn run_with_paths(initial_paths: Vec<PathBuf>) -> Result<()> {
     install_panic_hook();
 
-    // Sandbox the whole TUI process once, up front, with the *permissive*
-    // profile: no network, everything else allowed. The strict profile the
-    // CLI uses for its one-shot scan also denies process-exec and file
-    // creation, and `sandbox_init` is process-wide — applied from the scan
-    // worker it used to silently break every later action (`o` open in
-    // editor, `c` copy, `R` redact, `i` ignore, reopening History).
     let sandbox = sanitai_sandbox::create_sandbox();
     if let Err(e) = sandbox.apply_permissive() {
         tracing::warn!("TUI sandbox (permissive) failed, continuing without: {e}");
     }
 
-    // Initialise App (opens Store, reads last scan) before raw mode so any
-    // startup errors surface as normal terminal output.
     let mut app = App::new();
+    if !initial_paths.is_empty() {
+        app.start_scan(Some(initial_paths));
+    }
 
     enable_raw_mode()?;
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    execute!(stdout, EnterAlternateScreen)?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
     let result = run_loop(&mut terminal, &mut app);
 
     disable_raw_mode()?;
-    execute!(
-        terminal.backend_mut(),
-        LeaveAlternateScreen,
-        DisableMouseCapture
-    )?;
+    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
     terminal.show_cursor()?;
 
     result
@@ -1851,8 +1681,6 @@ pub fn run() -> Result<()> {
 
 fn run_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) -> Result<()> {
     loop {
-        // Drain progress events at the top of each tick. If the worker has
-        // emitted Done, finalize and let the next iteration render Results.
         if app.state == AppState::Scanning {
             if let Some(ref mut sp) = app.scan_progress {
                 if let Some(summary) = sp.drain() {
@@ -1861,21 +1689,27 @@ fn run_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App
             }
         }
 
+        let mood = app.mascot_mood();
+
         terminal.draw(|frame| {
             let area = frame.area();
             let buf = frame.buffer_mut();
 
             buf.set_style(area, Style::default().bg(COLOR_BG));
 
-            let (banner_area, body_area, footer_area) = main_layout(area);
-            app.banner.render(banner_area, buf, &app.current_tagline);
-
             match app.state {
                 AppState::Menu => {
+                    let (banner_area, body_area, footer_area) = main_layout(area);
+                    app.banner
+                        .render_with_mood(banner_area, buf, &app.current_tagline, mood);
                     app.menu.render(body_area, buf);
+                    render_footer(footer_area, buf, app.last_scan_label.as_deref());
                 }
 
                 AppState::Results => {
+                    let (banner_area, body_area) = subscreen_layout(area);
+                    app.banner
+                        .render_with_mood(banner_area, buf, &app.current_tagline, mood);
                     if let Some(ref summary) = app.last_scan {
                         let widget = ResultsWidget {
                             summary,
@@ -1883,16 +1717,11 @@ fn run_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App
                             filter: Some(&app.filter),
                             suppressions: &app.suppressions,
                             detail_open: app.results_detail_open,
+                            detail_scroll: app.results_detail_scroll,
                             reveal_secrets: app.app_settings.reveal_secrets,
                         };
                         (&widget).render(body_area, buf);
                     }
-                    // Inline `R` redact confirmation overlay — paints over
-                    // the bottom row of the body so the user stays in the
-                    // Results view. The Results widget's own footer is
-                    // already drawn at the row just below; we deliberately
-                    // overwrite the last *body* row so we don't fight the
-                    // global footer.
                     if let Some(ref prompt) = app.results_redact_prompt {
                         render_results_redact_prompt(body_area, buf, prompt);
                     }
@@ -1901,39 +1730,40 @@ fn run_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App
                     }
                 }
 
-                AppState::History => {
-                    if let Some(ref mut hs) = app.history_screen {
-                        hs.render(body_area, buf);
-                    }
-                }
-
                 AppState::Settings => {
+                    let (banner_area, body_area) = subscreen_layout(area);
+                    app.banner
+                        .render_with_mood(banner_area, buf, &app.current_tagline, mood);
                     app.settings_screen.render(body_area, buf);
                 }
 
                 AppState::Redact => {
+                    let (banner_area, body_area) = subscreen_layout(area);
+                    app.banner
+                        .render_with_mood(banner_area, buf, &app.current_tagline, mood);
                     if let Some(ref mut rs) = app.redact_screen {
                         rs.render(body_area, buf);
                     }
                 }
 
                 AppState::Scanning => {
+                    let (banner_area, body_area) = subscreen_layout(area);
+                    app.banner
+                        .render_with_mood(banner_area, buf, &app.current_tagline, mood);
                     if let Some(ref sp) = app.scan_progress {
                         render_scanning_body(body_area, buf, sp);
                     }
                 }
             }
 
-            render_footer(footer_area, buf, app.last_scan_label.as_deref());
-
-            // Help overlay renders on top of any state.
             if app.show_help {
-                let overlay = HelpOverlay;
+                let overlay = HelpOverlay {
+                    scroll: app.help_scroll,
+                };
                 (&overlay).render(area, buf);
             }
         })?;
 
-        // Tighter poll while scanning so the progress UI updates at ~30 Hz.
         let poll_ms = if app.state == AppState::Scanning {
             33
         } else {
@@ -1943,6 +1773,33 @@ fn run_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App
             if let Event::Key(key) = event::read()? {
                 if key.kind == KeyEventKind::Press {
                     app.handle_key(key.code);
+                }
+            }
+        }
+
+        // Terminal editor handoff (vim/nvim/nano/helix/emacs): cleanly suspend
+        // TUI mode, run synchronously inheriting stdio, then restore and force
+        // a full redraw.
+        if let Some(argv) = app.pending_terminal_editor.take() {
+            let display_bin = argv.first().cloned().unwrap_or_default();
+            disable_raw_mode()?;
+            execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+            terminal.show_cursor()?;
+
+            let run_res = open_in_editor::run_terminal_editor(&argv);
+
+            execute!(terminal.backend_mut(), EnterAlternateScreen)?;
+            enable_raw_mode()?;
+            terminal.clear()?;
+
+            match run_res {
+                Ok(_) => {
+                    app.current_tagline = format!("Closed {}.", basename(&display_bin));
+                }
+                Err(e) => {
+                    tracing::warn!("terminal editor failed: {e}");
+                    app.current_tagline =
+                        format!("Could not launch {}: {e}", basename(&display_bin));
                 }
             }
         }
@@ -2035,6 +1892,7 @@ mod filter_tests {
             show_all_context: true,
             min_confidence: Some(Confidence::Medium),
             show_every_occurrence: false,
+            provider_filter: None,
         };
         assert!(
             !filter.matches(&f),
@@ -2045,6 +1903,7 @@ mod filter_tests {
             show_all_context: true,
             min_confidence: Some(Confidence::Low),
             show_every_occurrence: false,
+            provider_filter: None,
         };
         assert!(
             filter2.matches(&f),
@@ -2134,6 +1993,9 @@ mod filter_tests {
             ],
             cancelled: false,
             ignored_files: 0,
+            project_name: None,
+            provenance: std::collections::HashMap::new(),
+            vault_labels: std::collections::HashMap::new(),
         };
         let grouped = ResultsFilter::default();
         let rows = crate::results::visible_groups(&summary, Some(&grouped));
@@ -2233,6 +2095,9 @@ mod results_redact_tests {
             findings: vec![f],
             cancelled: false,
             ignored_files: 0,
+            project_name: None,
+            provenance: std::collections::HashMap::new(),
+            vault_labels: std::collections::HashMap::new(),
         };
 
         App {
@@ -2245,17 +2110,21 @@ mod results_redact_tests {
             should_quit: false,
             results_scroll: 0,
             results_detail_open: false,
+            results_detail_scroll: 0,
             results_redact_prompt: None,
             results_ignore_prompt: None,
             ignore_patterns: Vec::new(),
-            history_screen: None,
+            enabled_detectors: Vec::new(),
+            disabled_detectors: Vec::new(),
             settings_screen,
             redact_screen: None,
             scan_progress: None,
             show_help: false,
+            help_scroll: 0,
             app_settings: settings,
             filter: ResultsFilter::default(),
             suppressions: Suppressions::default(),
+            pending_terminal_editor: None,
         }
     }
 
@@ -2433,6 +2302,9 @@ mod group_tests {
             ],
             cancelled: false,
             ignored_files: 0,
+            project_name: None,
+            provenance: std::collections::HashMap::new(),
+            vault_labels: std::collections::HashMap::new(),
         };
         App {
             menu: Menu::new(),
@@ -2444,17 +2316,21 @@ mod group_tests {
             should_quit: false,
             results_scroll: 0,
             results_detail_open: false,
+            results_detail_scroll: 0,
             results_redact_prompt: None,
             results_ignore_prompt: None,
             ignore_patterns: Vec::new(),
-            history_screen: None,
+            enabled_detectors: Vec::new(),
+            disabled_detectors: Vec::new(),
             settings_screen,
             redact_screen: None,
             scan_progress: None,
             show_help: false,
+            help_scroll: 0,
             app_settings: settings,
             filter: ResultsFilter::default(),
             suppressions: Suppressions::default(),
+            pending_terminal_editor: None,
         }
     }
 
@@ -2539,315 +2415,264 @@ mod group_tests {
 }
 
 #[cfg(test)]
-mod history_reload_tests {
-    //! Tests for the History → Results "Enter to load" flow.
-    //!
-    //! Two behaviours under test:
-    //!
-    //! 1. Enter on a History row reconstructs a `ScanSummary` from the
-    //!    persisted scan + findings rows and lands the app in
-    //!    `AppState::Results` with that summary as `last_scan`.
-    //! 2. The reconstructed finding has empty `matched_raw` and (in the
-    //!    test fixture) empty `byte_range`. Pressing `R` on it must refuse
-    //!    with the historical-scan tagline; no `<file>.sanitized` may be
-    //!    written.
-    //!
-    //! All Store I/O goes through a tempfile-backed handle; the user's
-    //! real `~/.local/share/sanitai/history.db` is never touched.
+mod results_interaction_tests {
+    //! Tests for live Results interactions: `v` reveal + detail scroll,
+    //! `a` AI provider filtering, last-scan label formatting, and SQLite editor refusal.
     use super::*;
     use crossterm::event::KeyCode;
-    use sanitai_core::config::RedactMode;
-    use sanitai_store::{BeginScanRecord, FinalizeScanInput, FindingRecord, Store};
+    use sanitai_core::finding::{ContextClass, Finding, SpanKind, TransformChain};
+    use sanitai_core::traits::Category;
+    use sanitai_core::turn::Role;
 
-    /// Build a minimal `App` in `AppState::History` with the given list of
-    /// records pre-populated and `selected` pointing at the first.
-    fn app_with_history(records: Vec<sanitai_store::ScanRecord>) -> App {
+    fn bare_results_app(findings: Vec<Finding>) -> App {
         let settings = AppSettings::default();
         let settings_screen = SettingsScreen::new(settings.clone());
+        let has_findings = !findings.is_empty();
+        let summary = ScanSummary {
+            scan_id: "live-test".to_owned(),
+            started_at_ns: 0,
+            total_files: findings.len(),
+            total_turns: findings.len(),
+            findings_high: findings
+                .iter()
+                .filter(|f| matches!(f.confidence, Confidence::High))
+                .count(),
+            findings_medium: findings
+                .iter()
+                .filter(|f| matches!(f.confidence, Confidence::Medium))
+                .count(),
+            findings_low: findings
+                .iter()
+                .filter(|f| matches!(f.confidence, Confidence::Low))
+                .count(),
+            duration_ms: 5,
+            paths: vec![],
+            findings,
+            cancelled: false,
+            ignored_files: 0,
+            project_name: None,
+            provenance: std::collections::HashMap::new(),
+            vault_labels: std::collections::HashMap::new(),
+        };
         App {
             menu: Menu::new(),
-            state: AppState::History,
+            state: AppState::Results,
             current_tagline: String::new(),
             banner: Banner::new(),
-            last_scan: None,
+            last_scan: Some(summary),
             last_scan_label: None,
             should_quit: false,
             results_scroll: 0,
-            results_detail_open: false,
+            results_detail_open: has_findings,
+            results_detail_scroll: 0,
             results_redact_prompt: None,
             results_ignore_prompt: None,
             ignore_patterns: Vec::new(),
-            history_screen: Some(crate::history_screen::HistoryScreen::new(records)),
+            enabled_detectors: Vec::new(),
+            disabled_detectors: Vec::new(),
             settings_screen,
             redact_screen: None,
             scan_progress: None,
             show_help: false,
+            help_scroll: 0,
             app_settings: settings,
             filter: ResultsFilter::default(),
             suppressions: crate::suppressions::Suppressions::default(),
+            pending_terminal_editor: None,
         }
     }
 
-    /// Seed a tempfile-backed Store with a single completed scan that has
-    /// two findings. Returns the Store, the temp DB file, the seeded
-    /// `ScanRecord`, and the tempdir holding the conversation file path
-    /// the findings reference (so `.sanitized` write checks have a stable
-    /// root to inspect).
-    fn seed_store_with_scan() -> (
-        Store,
-        tempfile::NamedTempFile,
-        sanitai_store::ScanRecord,
-        tempfile::TempDir,
-    ) {
-        let f = tempfile::NamedTempFile::new().unwrap();
-        let store = Store::open_at(f.path()).unwrap();
-        let conv_dir = tempfile::tempdir().unwrap();
-        let conv_path = conv_dir.path().join("hist.jsonl");
-        let conv_path_str = conv_path.to_string_lossy().into_owned();
-
-        let scan_id = "01HISTORY_RELOAD".to_owned();
-        store
-            .begin_scan(&BeginScanRecord {
-                scan_id: scan_id.clone(),
-                started_at_ns: 1_700_000_000_000_000_000,
-                project_name: Some("hist-test".to_owned()),
-                claude_account: None,
-                total_files: 1,
-                format: "tui".to_owned(),
-            })
-            .unwrap();
-
-        let mk = |det: &str, conf: &str, fp: &str| FindingRecord {
-            scan_id: scan_id.clone(),
-            detector_id: det.to_owned(),
-            file_path: conv_path_str.clone(),
-            turn_idx: 0,
-            confidence: conf.to_owned(),
-            transforms: "[]".to_owned(),
+    fn mk_finding(path: PathBuf, raw: &str) -> Finding {
+        let fp = sanitai_core::finding::compute_fingerprint(
+            raw.as_bytes(),
+            "aws_access_key_id",
+            &path,
+            0,
+        );
+        Finding {
+            turn_id: (Arc::new(path), 0),
+            detector_id: "aws_access_key_id",
+            byte_range: 0..raw.len(),
+            matched_raw: raw.to_owned(),
+            transform: TransformChain::default(),
+            confidence: Confidence::High,
+            span_kind: SpanKind::Single,
             synthetic: false,
-            role: Some("user".to_owned()),
-            category: Some("secret".to_owned()),
-            entropy_score: Some(4.2),
-            context_class: Some("real_paste".to_owned()),
-            secret_hash: None,
+            role: Some(Role::User),
+            category: Category::Secret,
+            entropy_score: 4.2,
+            context_class: ContextClass::RealPaste,
+            fingerprint: fp,
             line_in_file: Some(11),
-            // We deliberately leave byte_start == byte_end so the
-            // reconstructed Finding has an empty byte_range — the same
-            // shape the R-redact path treats as "historical, refuse".
-            fingerprint: Some(fp.to_owned()),
-            byte_start: Some(0),
-            byte_end: Some(0),
-            excerpt: Some("ctx [FP:".to_owned() + fp + "] more"),
-        };
-
-        store
-            .commit_file(
-                &scan_id,
-                &conv_path_str,
-                &[
-                    mk("aws_access_key", "high", "deadbeef"),
-                    mk("github_pat", "medium", "cafef00d"),
-                ],
-            )
-            .unwrap();
-
-        store
-            .finalize_scan(
-                &scan_id,
-                &FinalizeScanInput {
-                    duration_ms: 99,
-                    total_turns: 3,
-                    exit_code: 1,
-                    cancelled: false,
-                },
-            )
-            .unwrap();
-
-        let rec = store
-            .recent_scans(1)
-            .unwrap()
-            .into_iter()
-            .next()
-            .expect("seeded record present");
-        (store, f, rec, conv_dir)
-    }
-
-    #[test]
-    fn enter_on_history_loads_summary() {
-        let (store, _tmp, record, _conv_dir) = seed_store_with_scan();
-        let mut app = app_with_history(vec![record.clone()]);
-
-        // Sanity: starting state is History with no last_scan.
-        assert_eq!(app.state, AppState::History);
-        assert!(app.last_scan.is_none());
-
-        // Drive the same code path Enter triggers in `handle_key`. We can't
-        // call `handle_key(Enter)` directly because that branch calls
-        // `Store::open()` (the user's real DB); the inner method takes the
-        // store explicitly so tests can pass a tempfile-backed handle.
-        app.load_history_scan_from_store(&store, record.clone());
-
-        assert_eq!(
-            app.state,
-            AppState::Results,
-            "Enter on History must transition to Results",
-        );
-        let summary = app
-            .last_scan
-            .as_ref()
-            .expect("last_scan must be populated after reload");
-        assert_eq!(summary.scan_id, record.scan_id);
-        assert_eq!(summary.duration_ms, record.duration_ms as u64);
-        assert_eq!(summary.findings_high, record.findings_high as usize);
-        assert_eq!(summary.findings_medium, record.findings_medium as usize);
-        assert_eq!(
-            summary.findings.len(),
-            2,
-            "both seeded findings must round-trip into the summary",
-        );
-        // matched_raw must be empty — we never persist secret values.
-        for f in &summary.findings {
-            assert!(
-                f.matched_raw.is_empty(),
-                "historical findings must have empty matched_raw",
-            );
+            excerpt: "ctx [FP:deadbeef] more".to_owned(),
         }
-        // Tagline announces the load with the 8-char short ULID.
-        assert!(
-            app.current_tagline.contains("Loaded scan"),
-            "tagline must announce the load; got: {}",
-            app.current_tagline,
-        );
-        assert!(
-            app.current_tagline.contains("01HISTOR"),
-            "tagline must include the 8-char short scan id; got: {}",
-            app.current_tagline,
-        );
-        // Selection state is reset.
-        assert_eq!(app.results_scroll, 0);
+    }
+
+    #[test]
+    fn results_v_toggles_reveal_and_opens_detail_and_jk_scrolls_detail() {
+        let mut app = bare_results_app(vec![
+            mk_finding(PathBuf::from("/tmp/a.jsonl"), "AKIAJ5Q3Z7MX4PB2LQ9K"),
+            mk_finding(PathBuf::from("/tmp/b.jsonl"), "AKIAJ5Q3Z7MX4PB2LQ9Z"),
+        ]);
+        assert!(!app.app_settings.reveal_secrets);
+        // Detail pane opens by default when findings exist; close it first to verify `v` re-opens it.
+        assert!(app.results_detail_open);
+        app.handle_key(KeyCode::Enter);
         assert!(!app.results_detail_open);
-        assert!(app.results_redact_prompt.is_none());
+
+        app.handle_key(KeyCode::Char('v'));
+        assert!(app.app_settings.reveal_secrets);
+        assert!(app.results_detail_open);
+        assert_eq!(app.mascot_mood(), MascotMood::Alert);
+
+        app.handle_key(KeyCode::Char('J'));
+        app.handle_key(KeyCode::Char('J'));
+        assert_eq!(app.results_detail_scroll, 2);
+        app.handle_key(KeyCode::Char('K'));
+        assert_eq!(app.results_detail_scroll, 1);
+
+        // Moving row resets detail scroll
+        app.handle_key(KeyCode::Char('j'));
+        assert_eq!(app.results_detail_scroll, 0);
+
+        app.handle_key(KeyCode::Char('v'));
+        assert!(!app.app_settings.reveal_secrets);
     }
 
     #[test]
-    fn historical_finding_with_empty_match_refuses_redact() {
-        let (store, _tmp, record, conv_dir) = seed_store_with_scan();
-        let mut app = app_with_history(vec![record.clone()]);
-        app.load_history_scan_from_store(&store, record.clone());
-        // Sanity: we landed in Results.
-        assert_eq!(app.state, AppState::Results);
-        // The first finding has empty byte_range and empty matched_raw.
-        let selected = app.selected_finding().expect("a finding must be selected");
-        assert!(selected.matched_raw.is_empty());
-        assert_eq!(selected.byte_range.start, selected.byte_range.end);
-
-        // Press R — must refuse without arming the prompt.
-        app.handle_key(KeyCode::Char('R'));
-        assert!(
-            app.results_redact_prompt.is_none(),
-            "R on a historical finding must NOT arm the prompt",
+    fn a_key_cycles_ai_provider_filter() {
+        let p_claude = PathBuf::from(
+            "/Users/alice/.claude/projects/-Users-alice-Documents-git-sanitai/abc12345.jsonl",
         );
-        assert!(
-            app.current_tagline
-                .contains("Cannot redact historical scan"),
-            "tagline must announce the refusal; got: {}",
-            app.current_tagline,
+        let p_agy = PathBuf::from(
+            "/Users/alice/.gemini/antigravity-cli/brain/00000000/.system_generated/logs/transcript.jsonl",
         );
+        let mut app = bare_results_app(vec![
+            mk_finding(p_claude, "AKIAJ5Q3Z7MX4PB2LQ9K"),
+            mk_finding(p_agy, "AKIAJ5Q3Z7MX4PB2LQ9Z"),
+        ]);
 
-        // The redactor must never run, so no `.sanitized` sibling should
-        // exist next to the historical conversation file. The conversation
-        // path lives inside a fresh tempdir (see seed_store_with_scan), so
-        // any leftover from prior tests is impossible — the assertion is
-        // crisp.
-        let sanitized = conv_dir.path().join("hist.jsonl.sanitized");
-        assert!(
-            !sanitized.exists(),
-            ".sanitized file must NOT be written when redact is refused; got: {}",
-            sanitized.display(),
-        );
-
-        // The mode used here is irrelevant — the refusal happens before
-        // the redactor is consulted. We just verify state is unchanged.
-        let _ = RedactMode::Mask;
-    }
-
-    /// Historical findings never carry `matched_raw`, so the grouped
-    /// Results view must not fold every row from one detector into a
-    /// single `×N` group (which would also make `f` suppress all of them).
-    #[test]
-    fn history_reload_keeps_same_detector_findings_as_separate_rows() {
-        let f = tempfile::NamedTempFile::new().unwrap();
-        let store = Store::open_at(f.path()).unwrap();
-        let scan_id = "01HISTORY_GROUPED".to_owned();
-        store
-            .begin_scan(&BeginScanRecord {
-                scan_id: scan_id.clone(),
-                started_at_ns: 1_700_000_000_000_000_000,
-                project_name: Some("hist-group".to_owned()),
-                claude_account: None,
-                total_files: 1,
-                format: "tui".to_owned(),
-            })
-            .unwrap();
-        let mk = |turn: i64, fp: &str| FindingRecord {
-            scan_id: scan_id.clone(),
-            detector_id: "generic_password_assignment".to_owned(),
-            file_path: "/tmp/hist-group.jsonl".to_owned(),
-            turn_idx: turn,
-            confidence: "medium".to_owned(),
-            transforms: "[]".to_owned(),
-            synthetic: false,
-            role: Some("user".to_owned()),
-            category: Some("secret".to_owned()),
-            entropy_score: Some(4.5),
-            context_class: Some("real_paste".to_owned()),
-            secret_hash: None,
-            line_in_file: Some(turn + 1),
-            fingerprint: Some(fp.to_owned()),
-            byte_start: Some(0),
-            byte_end: Some(0),
-            excerpt: None,
-        };
-        store
-            .commit_file(
-                &scan_id,
-                "/tmp/hist-group.jsonl",
-                &[mk(0, "aaaa0001"), mk(1, "aaaa0002"), mk(2, "aaaa0003")],
-            )
-            .unwrap();
-        store
-            .finalize_scan(
-                &scan_id,
-                &FinalizeScanInput {
-                    duration_ms: 1,
-                    total_turns: 3,
-                    exit_code: 1,
-                    cancelled: false,
-                },
-            )
-            .unwrap();
-        let record = store.recent_scans(1).unwrap().into_iter().next().unwrap();
-
-        let mut app = app_with_history(vec![record.clone()]);
-        app.load_history_scan_from_store(&store, record);
-        let summary = app.last_scan.as_ref().unwrap();
-        assert_eq!(summary.findings.len(), 3);
-        let rows = crate::results::visible_groups(summary, Some(&app.filter));
         assert_eq!(
-            rows.len(),
-            3,
-            "three historical findings from one detector must stay three rows"
+            crate::results::visible_groups(app.last_scan.as_ref().unwrap(), Some(&app.filter))
+                .len(),
+            2
         );
-        assert!(rows.iter().all(|g| g.count() == 1));
+        // First `a` selects Antigravity (sorted alphabetically before Claude Code).
+        app.handle_key(KeyCode::Char('a'));
+        assert_eq!(app.filter.provider_filter.as_deref(), Some("Antigravity"));
+        assert_eq!(
+            crate::results::visible_groups(app.last_scan.as_ref().unwrap(), Some(&app.filter))
+                .len(),
+            1
+        );
+        // Second `a` selects Claude Code.
+        app.handle_key(KeyCode::Char('a'));
+        assert_eq!(app.filter.provider_filter.as_deref(), Some("Claude Code"));
+        assert_eq!(
+            crate::results::visible_groups(app.last_scan.as_ref().unwrap(), Some(&app.filter))
+                .len(),
+            1
+        );
+        // Third `a` resets to all providers.
+        app.handle_key(KeyCode::Char('a'));
+        assert_eq!(app.filter.provider_filter, None);
+        assert_eq!(
+            crate::results::visible_groups(app.last_scan.as_ref().unwrap(), Some(&app.filter))
+                .len(),
+            2
+        );
+    }
 
-        // And `f` on the first row suppresses exactly that one fingerprint.
-        app.handle_key(KeyCode::Char('f'));
-        assert!(app.suppressions.is_suppressed("aaaa0001"));
-        assert!(!app.suppressions.is_suppressed("aaaa0002"));
-        assert!(!app.suppressions.is_suppressed("aaaa0003"));
+    #[test]
+    fn last_scan_label_includes_low_when_nonzero() {
+        let with_low = format_last_scan_label(1, 2, 3, 45, None);
+        assert!(with_low.contains("1 HIGH"));
+        assert!(with_low.contains("2 MED"));
+        assert!(with_low.contains("3 LOW"));
+
+        let without_low = format_last_scan_label(1, 2, 0, 45, None);
+        assert!(!without_low.contains("LOW"));
+
+        let clean = format_last_scan_label(0, 0, 0, 12, Some(5));
+        assert!(clean.contains("clean"));
+        assert!(clean.contains("5 files"));
+    }
+
+    #[test]
+    fn open_in_editor_refuses_binary_sqlite_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("state.vscdb");
+        std::fs::write(&db_path, b"SQLite format 3\0").unwrap();
+        let settings = AppSettings::default();
+        let settings_screen = SettingsScreen::new(settings.clone());
+        let fp =
+            sanitai_core::finding::compute_fingerprint(b"secret", "aws_access_key", &db_path, 0);
+        let finding = Finding {
+            turn_id: (Arc::new(db_path.clone()), 0),
+            detector_id: "aws_access_key",
+            byte_range: 0..6,
+            matched_raw: "secret".to_owned(),
+            transform: TransformChain::default(),
+            confidence: Confidence::High,
+            span_kind: SpanKind::Single,
+            synthetic: false,
+            role: None,
+            category: Category::Secret,
+            entropy_score: 3.0,
+            context_class: ContextClass::RealPaste,
+            fingerprint: fp,
+            line_in_file: None,
+            excerpt: String::new(),
+        };
+        let summary = ScanSummary {
+            scan_id: "db".to_owned(),
+            started_at_ns: 0,
+            total_files: 1,
+            total_turns: 1,
+            findings_high: 1,
+            findings_medium: 0,
+            findings_low: 0,
+            duration_ms: 1,
+            paths: vec![db_path],
+            findings: vec![finding],
+            cancelled: false,
+            ignored_files: 0,
+            project_name: None,
+            provenance: std::collections::HashMap::new(),
+            vault_labels: std::collections::HashMap::new(),
+        };
+        let mut app = App {
+            menu: Menu::new(),
+            state: AppState::Results,
+            current_tagline: String::new(),
+            banner: Banner::new(),
+            last_scan: Some(summary),
+            last_scan_label: None,
+            should_quit: false,
+            results_scroll: 0,
+            results_detail_open: false,
+            results_detail_scroll: 0,
+            results_redact_prompt: None,
+            results_ignore_prompt: None,
+            ignore_patterns: Vec::new(),
+            enabled_detectors: Vec::new(),
+            disabled_detectors: Vec::new(),
+            settings_screen,
+            redact_screen: None,
+            scan_progress: None,
+            show_help: false,
+            help_scroll: 0,
+            app_settings: settings,
+            filter: ResultsFilter::default(),
+            suppressions: Suppressions::default(),
+            pending_terminal_editor: None,
+        };
+
+        app.handle_key(KeyCode::Char('o'));
+        assert!(app.pending_terminal_editor.is_none());
         assert!(
-            !app.current_tagline.contains("places"),
-            "single-occurrence row must not claim N places; got: {}",
+            app.current_tagline.contains("SQLite"),
+            "must refuse opening binary DB; got: {}",
             app.current_tagline
         );
     }

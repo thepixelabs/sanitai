@@ -15,7 +15,8 @@
 
 use std::collections::HashSet;
 
-use sanitai_core::finding::{Confidence, Finding, Transform};
+use sanitai_core::finding::{Confidence, ContextClass, Finding, Transform};
+use sanitai_core::traits::Category;
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -160,6 +161,27 @@ fn transform_str(t: &Transform) -> &'static str {
     }
 }
 
+fn context_class_str(cc: &ContextClass) -> &'static str {
+    match cc {
+        ContextClass::Unclassified => "unclassified",
+        ContextClass::RealPaste => "real_paste",
+        ContextClass::Educational => "educational",
+        ContextClass::DocumentationQuote => "documentation_quote",
+        ContextClass::ModelHallucination => "model_hallucination",
+        ContextClass::TestValue => "test_value",
+    }
+}
+
+fn category_str(cat: Category) -> &'static str {
+    match cat {
+        Category::Secret => "secret",
+        Category::Credential => "credential",
+        Category::Pii => "pii",
+        Category::Pci => "pci",
+        Category::HighEntropy => "high_entropy",
+    }
+}
+
 pub fn findings_to_sarif(findings: &[Finding], tool_version: &str) -> SarifLog {
     let mut seen_rules: HashSet<&str> = HashSet::new();
     let rules: Vec<SarifRule> = findings
@@ -225,8 +247,8 @@ pub fn findings_to_sarif(findings: &[Finding], tool_version: &str) -> SarifLog {
                     confidence: confidence_str(&f.confidence),
                     transforms: f.transform.0.iter().map(transform_str).collect(),
                     synthetic: f.synthetic,
-                    context_class: "unclassified",
-                    category: "credential",
+                    context_class: context_class_str(&f.context_class),
+                    category: category_str(f.category),
                 },
             }
         })
@@ -240,7 +262,7 @@ pub fn findings_to_sarif(findings: &[Finding], tool_version: &str) -> SarifLog {
                 driver: SarifDriver {
                     name: "sanitai",
                     version: tool_version.to_string(),
-                    information_uri: "https://github.com/sanitai/sanitai",
+                    information_uri: "https://github.com/thepixelabs/sanitai",
                     rules,
                 },
             },

@@ -40,8 +40,8 @@ pub struct ChunkerConfig {
 impl Default for ChunkerConfig {
     fn default() -> Self {
         Self {
-            window_bytes: 4096,
-            stride_bytes: 2048,
+            window_bytes: 32_768,
+            stride_bytes: 28_672,
         }
     }
 }
@@ -53,6 +53,10 @@ pub struct Chunk<'a> {
     pub bytes: &'a [u8],
     /// Maps offsets within `bytes` to the original source file.
     pub offset_map: OffsetMap,
+    /// Byte offset of `bytes[0]` inside `Turn::content`.
+    /// Detectors add this to local match offsets so `Finding::byte_range`
+    /// always points into `Turn::content` rather than chunk-local `0..N`.
+    pub turn_offset: usize,
     /// True if this is the first chunk of a message (no overlap from prior chunk).
     pub is_message_start: bool,
     /// Provenance for attributing findings back to their source turn.

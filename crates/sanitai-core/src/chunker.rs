@@ -68,6 +68,7 @@ impl<'a> Iterator for ChunkIter<'a> {
         let chunk = Chunk {
             bytes: &content[start..end],
             offset_map: OffsetMap::new_linear(start as u64 + self.turn.byte_range.start),
+            turn_offset: start,
             is_message_start: start == 0,
             turn_id: self.turn.id.clone(),
             line_in_file: self.turn.meta.line_in_file,
@@ -179,8 +180,8 @@ mod tests {
 
     #[test]
     fn long_content_produces_multiple_overlapping_chunks() {
-        // 10 KB of 'a' bytes.
-        let content = "a".repeat(10_000);
+        // 40 KB of 'a' bytes (> 32 KB default window).
+        let content = "a".repeat(40_000);
         let turn = make_turn(content);
         let cfg = ChunkerConfig::default();
         let chunks: Vec<_> = chunk_turn(&turn, &cfg).collect();
@@ -197,7 +198,7 @@ mod tests {
 
     #[test]
     fn overlap_size() {
-        let content = "a".repeat(10_000);
+        let content = "a".repeat(40_000);
         let turn = make_turn(content);
         let cfg = ChunkerConfig::default();
         let chunks: Vec<_> = chunk_turn(&turn, &cfg).collect();

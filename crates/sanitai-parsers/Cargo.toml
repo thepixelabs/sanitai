@@ -17,6 +17,7 @@ walkdir      = { workspace = true }
 glob         = { workspace = true }
 dirs-next    = { workspace = true }
 rusqlite     = { workspace = true }
+zip          = { workspace = true }
 
 [dev-dependencies]
 tempfile     = { workspace = true }

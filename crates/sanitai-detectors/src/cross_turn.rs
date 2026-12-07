@@ -200,6 +200,13 @@ impl CrossTurnCorrelator {
     pub fn window_len(&self) -> usize {
         self.window.len()
     }
+
+    /// Clear the sliding window of retained turn tails (zeroizing all buffered
+    /// content). Call between unrelated files so fragments from File A are
+    /// never stitched to File B.
+    pub fn reset(&mut self) {
+        self.window.clear();
+    }
 }
 
 /// Safe UTF-8 boundary-aware slice. Shrinks `start`/`end` to the nearest
@@ -293,5 +300,21 @@ mod tests {
             let _ = corr.push_turn(&t);
         }
         assert_eq!(corr.window_len(), 2);
+    }
+
+    #[test]
+    fn reset_clears_window_between_files() {
+        let turn_a = mk_turn(0, "end of file A: AKIAIOSFODNN");
+        let turn_b = mk_turn(0, "7EXAMPLE start of file B");
+        let mut corr = CrossTurnCorrelator::with_defaults(Arc::new(RegexDetector::new()));
+        let _ = corr.push_turn(&turn_a);
+        assert_eq!(corr.window_len(), 1);
+        corr.reset();
+        assert_eq!(corr.window_len(), 0);
+        let findings = corr.push_turn(&turn_b);
+        assert!(
+            findings.is_empty(),
+            "reset() must prevent stitching fragments across unrelated files"
+        );
     }
 }

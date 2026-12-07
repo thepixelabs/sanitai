@@ -7,8 +7,13 @@ license.workspace = true
 
 [dependencies]
 sanitai-core = { path = "../sanitai-core" }
+serde_json   = { workspace = true }
+zip          = { workspace = true }
 thiserror    = { workspace = true }
 tracing      = { workspace = true }
 hmac         = { workspace = true }
 sha2         = { workspace = true }
 getrandom    = { workspace = true }
+
+[dev-dependencies]
+tempfile     = { workspace = true }

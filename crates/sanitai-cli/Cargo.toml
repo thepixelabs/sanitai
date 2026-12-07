@@ -13,20 +13,22 @@ path = "src/main.rs"
 sanitai-core      = { path = "../sanitai-core" }
 sanitai-detectors = { path = "../sanitai-detectors" }
 sanitai-parsers   = { path = "../sanitai-parsers" }
+sanitai-engine    = { path = "../sanitai-engine" }
 sanitai-redactor  = { path = "../sanitai-redactor" }
 sanitai-sandbox   = { path = "../sanitai-sandbox" }
-sanitai-store     = { path = "../sanitai-store" }
 sanitai-tui       = { path = "../sanitai-tui" }
-ulid              = { workspace = true }
 clap              = { workspace = true }
 anyhow            = { workspace = true }
 tracing           = { workspace = true }
 tracing-subscriber = { workspace = true }
 serde             = { workspace = true }
 serde_json        = { workspace = true }
+toml              = { workspace = true }
 dirs-next         = { workspace = true }
 walkdir           = { workspace = true }
 futures           = { workspace = true }
+rayon             = { workspace = true }
+zeroize           = { workspace = true }
 
 [dev-dependencies]
 sanitai-fixtures = { path = "../sanitai-fixtures" }

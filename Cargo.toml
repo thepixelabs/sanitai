@@ -4,11 +4,11 @@ members = [
   "crates/sanitai-core",
   "crates/sanitai-detectors",
   "crates/sanitai-parsers",
+  "crates/sanitai-engine",
   "crates/sanitai-redactor",
   "crates/sanitai-sandbox",
   "crates/sanitai-cli",
   "crates/sanitai-fixtures",
-  "crates/sanitai-store",
   "crates/sanitai-tui",
   "tools/context-eval",
   "tools/corpus-gen",
@@ -56,7 +56,12 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Config
 figment   = { version = "0.10", features = ["toml", "env"] }
-schemars  = "0.8"
+
+# Archives (ChatGPT / Claude web ZIP exports)
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+
+# Display width (TUI alignment)
+unicode-width = "0.1"
 
 # Async (for parser streams)
 futures = "0.3"
@@ -66,9 +71,8 @@ walkdir   = "2"
 glob      = "0.3"
 dirs-next = "2"
 
-# SQLite (history store + read-only Cursor IDE databases)
+# SQLite (read-only Cursor & OpenCode IDE databases)
 rusqlite  = { version = "0.31", features = ["bundled"] }
-ulid      = "1"
 
 # Crypto primitives (redactor)
 hmac      = "0.12"

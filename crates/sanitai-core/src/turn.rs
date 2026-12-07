@@ -20,11 +20,17 @@ pub enum Role {
 pub enum SourceKind {
     ClaudeCode,
     ClaudeDesktop,
+    ClaudeWeb,
     ChatGpt,
     CodexCli,
     GeminiCli,
+    Antigravity,
     GitHubCopilot,
     Cursor,
+    OpenCode,
+    Cline,
+    Aider,
+    McpConfig,
     Generic,
     Stdin,
 }

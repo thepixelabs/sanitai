@@ -2,8 +2,28 @@ use crate::traits::Category;
 use crate::turn::{Role, TurnId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::ops::Range;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
+
+/// Intern a detector ID string into a `'static` reference, deduplicating across
+/// the process lifetime so reloading scans from history or loading custom rules
+/// never leaks unbounded heap memory.
+pub fn intern_detector_id(id: &str) -> &'static str {
+    static INTERNED: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let set = INTERNED.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut guard = match set.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if let Some(&existing) = guard.get(id) {
+        return existing;
+    }
+    let leaked: &'static str = Box::leak(id.to_owned().into_boxed_str());
+    guard.insert(leaked);
+    leaked
+}
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -227,6 +247,112 @@ pub fn compute_excerpt(content: &str, byte_range: &Range<usize>, fingerprint: [u
         .collect()
 }
 
+/// Build a redacted excerpt around `target_range` while ALSO redacting every
+/// other finding span in `all_ranges` so adjacent secrets (e.g. consecutive
+/// `.env` lines within 30 chars) never leak into excerpts shown in TUI, CLI,
+/// JSON, or SARIF output.
+pub fn compute_multi_redacted_excerpt(
+    content: &str,
+    target_range: &Range<usize>,
+    target_fp: [u8; 4],
+    all_ranges: &[Range<usize>],
+) -> String {
+    const CONTEXT_CHARS: usize = 30;
+
+    let len = content.len();
+    let mut start = target_range.start.min(len);
+    let mut end = target_range.end.min(len);
+    if start > end {
+        start = end;
+    }
+    while start > 0 && !content.is_char_boundary(start) {
+        start -= 1;
+    }
+    while end < len && !content.is_char_boundary(end) {
+        end += 1;
+    }
+
+    // Collect other finding spans (non-overlapping with target, or partially overlapping).
+    let mut other_spans: Vec<Range<usize>> = all_ranges
+        .iter()
+        .filter_map(|r| {
+            let mut s = r.start.min(len);
+            let mut e = r.end.min(len);
+            if s >= e {
+                return None;
+            }
+            while s > 0 && !content.is_char_boundary(s) {
+                s -= 1;
+            }
+            while e < len && !content.is_char_boundary(e) {
+                e += 1;
+            }
+            if s == start && e == end {
+                return None;
+            }
+            Some(s..e)
+        })
+        .collect();
+    other_spans.sort_by_key(|r| r.start);
+
+    // Mask prefix (up to CONTEXT_CHARS before `start`) and suffix (up to CONTEXT_CHARS after `end`).
+    let mask_region = |region_start: usize, region_end: usize| -> String {
+        let mut out = String::new();
+        let mut cursor = region_start;
+        for sp in &other_spans {
+            if sp.end <= cursor {
+                continue;
+            }
+            if sp.start >= region_end {
+                break;
+            }
+            let clamped_start = sp.start.max(cursor);
+            let clamped_end = sp.end.min(region_end);
+            if clamped_start > cursor {
+                out.push_str(&content[cursor..clamped_start]);
+            }
+            out.push_str("[REDACTED]");
+            cursor = clamped_end;
+        }
+        if cursor < region_end {
+            out.push_str(&content[cursor..region_end]);
+        }
+        out
+    };
+
+    // Find byte index of CONTEXT_CHARS before `start`.
+    let before_slice = &content[..start];
+    let prefix_byte_start = before_slice
+        .char_indices()
+        .rev()
+        .nth(CONTEXT_CHARS.saturating_sub(1))
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    let after_slice = &content[end..];
+    let suffix_byte_end = after_slice
+        .char_indices()
+        .nth(CONTEXT_CHARS)
+        .map(|(i, _)| end + i)
+        .unwrap_or(len);
+
+    let prefix = mask_region(prefix_byte_start, start);
+    let suffix = mask_region(end, suffix_byte_end);
+    let placeholder = format!(
+        "[FP:{:02x}{:02x}{:02x}{:02x}]",
+        target_fp[0], target_fp[1], target_fp[2], target_fp[3]
+    );
+    let raw = format!("{prefix}{placeholder}{suffix}");
+    raw.chars()
+        .map(|c| {
+            if c == '\n' || c == '\r' || c == '\t' || c.is_ascii_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 /// Remove duplicate findings that share an identical `fingerprint`.
 ///
 /// Two findings whose fingerprints are equal describe the same secret in the
@@ -258,6 +384,48 @@ pub fn dedupe_by_fingerprint(findings: &mut Vec<Finding>) {
 /// each side for values of 12+ chars, 2 each side for 8–11, all bullets
 /// below that.
 pub fn mask_secret(raw: &str) -> String {
+    // PEM blocks: preserve the header type so the operator immediately knows
+    // whether it is an RSA private key, X.509 cert, PGP key, etc.
+    if let Some(rest) = raw.strip_prefix("-----BEGIN ") {
+        if let Some(end_hdr) = rest.find("-----") {
+            let label = &rest[..end_hdr];
+            if raw.len() > "-----BEGIN ".len() + end_hdr + 5 {
+                return format!("-----BEGIN {label}----- [REDACTED BODY]");
+            }
+            return format!("-----BEGIN {label}-----");
+        }
+    }
+    // 1Password secret reference (`op://vault/item/field`): keep `op://` prefix
+    // and partially mask each segment so vault/item structure is recognizable
+    // without printing the full reference verbatim.
+    if let Some(rest) = raw.strip_prefix("op://") {
+        let masked_parts: Vec<String> = rest
+            .split('/')
+            .map(|seg| {
+                let chars: Vec<char> = seg.chars().collect();
+                if chars.len() <= 3 {
+                    "\u{2022}".repeat(chars.len().max(2))
+                } else {
+                    let head: String = chars[..2].iter().collect();
+                    let tail: String = chars[chars.len() - 1..].iter().collect();
+                    format!(
+                        "{head}{}{tail}",
+                        "\u{2022}".repeat((chars.len() - 3).min(6))
+                    )
+                }
+            })
+            .collect();
+        return format!("op://{}", masked_parts.join("/"));
+    }
+    // `Authorization: Bearer <token>` / `Authorization: Basic <blob>`.
+    if let Some(idx) = raw.to_ascii_lowercase().find("bearer ") {
+        let split = idx + "bearer ".len();
+        return format!("{}{}", &raw[..split], mask_value(raw[split..].trim()));
+    }
+    if let Some(idx) = raw.to_ascii_lowercase().find("basic ") {
+        let split = idx + "basic ".len();
+        return format!("{}{}", &raw[..split], mask_value(raw[split..].trim()));
+    }
     // `scheme://user:pass@host…`: keep user and host, mask the password.
     if let Some((scheme, rest)) = raw.split_once("://") {
         if let Some((userinfo, host)) = rest.rsplit_once('@') {
@@ -269,25 +437,37 @@ pub fn mask_secret(raw: &str) -> String {
             }
         }
     }
-    // `KEY=value` / `key: 'value'`: keep the key, mask the value.
+    // `KEY=value` / `"password": "value"` / `key: 'value'`: keep the key, mask the value.
     if let Some(sep) = raw.find(['=', ':']) {
         let (key, value) = raw.split_at(sep + 1);
-        let key_ok = key[..sep]
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'));
+        let key_clean = key[..sep].trim().trim_matches(['"', '\'', '`']);
+        let key_ok = !key_clean.is_empty()
+            && key_clean
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'));
         let lead = value.len() - value.trim_start().len();
         let value = &value[lead..];
         let quote = value
             .chars()
             .next()
             .filter(|c| matches!(c, '\'' | '"' | '`'));
-        let inner = if quote.is_some() { &value[1..] } else { value };
+        let has_closing_quote = quote.is_some_and(|qc| value.len() > 1 && value.ends_with(qc));
+        let inner = match quote {
+            Some(qc) if has_closing_quote => &value[1..value.len() - qc.len_utf8()],
+            Some(_) => &value[1..],
+            None => value,
+        };
         if key_ok && !inner.is_empty() {
+            let open_q = quote.map(String::from).unwrap_or_default();
+            let close_q = if has_closing_quote {
+                open_q.clone()
+            } else {
+                String::new()
+            };
             return format!(
-                "{key}{}{}{}",
+                "{key}{}{open_q}{}{close_q}",
                 &raw[sep + 1..sep + 1 + lead],
-                quote.map(String::from).unwrap_or_default(),
-                mask_value(inner)
+                mask_value(inner),
             );
         }
     }

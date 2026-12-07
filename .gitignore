@@ -47,10 +47,6 @@ dist/
 .cargo/credentials
 .cargo/credentials.toml
 
-# Scratch / personal notes not belonging to this project
-vedox/
-generate_nix.py
-
 # Local MCP server config (per-developer, references localhost)
 .mcp.json
 
@@ -71,6 +67,7 @@ cosign.key
 *.webp
 # Landing page assets — tracked intentionally (see scripts/optimize-mascots.py)
 !docs/index.html
+!docs/favicon.svg
 !docs/nix-hero.png
 !docs/nix-hero.webp
 !docs/nix-hero.avif

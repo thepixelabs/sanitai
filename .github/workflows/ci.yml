@@ -67,6 +67,8 @@ jobs:
           toolchain: "1.87.0"
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      - name: security-lint (no raw secrets in logs)
+        run: bash tools/security-lint/check_no_log_secrets.sh
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy

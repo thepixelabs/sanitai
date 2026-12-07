@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # .githooks/pre-push
 #
-# Blocks a `git push` if sanitai finds real (non-synthetic) secrets in the
-# files being pushed.
+# Blocks a `git push` if sanitai finds real (non-synthetic) secrets in any
+# accidentally committed AI conversation logs, MCP configs, or chat exports
+# being pushed (regular source files are skipped automatically).
 #
 # Synthetic findings — those whose matched text contains the literal marker
 # "SANITAI_FAKE" — are silently ignored (exit 0). This allows test fixtures
@@ -23,7 +24,7 @@ SANITAI_BIN="${SANITAI_BIN:-sanitai}"
 
 if ! command -v "$SANITAI_BIN" &>/dev/null; then
   echo "[sanitai pre-push] WARNING: '$SANITAI_BIN' not found on PATH — skipping scan." >&2
-  echo "[sanitai pre-push] Install with: brew install sanitai/sanitai/sanitai" >&2
+  echo "[sanitai pre-push] Install with: brew install thepixelabs/tap/sanitai" >&2
   exit 0
 fi
 
@@ -70,9 +71,9 @@ if [ ${#EXISTING[@]} -eq 0 ]; then
   exit 0
 fi
 
-echo "[sanitai pre-push] Scanning ${#EXISTING[@]} file(s) for leaked secrets..." >&2
+echo "[sanitai pre-push] Checking ${#EXISTING[@]} pushed file(s) for AI conversation logs/exports with leaked secrets..." >&2
 
-SCAN_ARGS=("scan")
+SCAN_ARGS=("scan" "--")
 for f in "${EXISTING[@]}"; do
   SCAN_ARGS+=("$f")
 done
@@ -87,7 +88,7 @@ case $EXIT_CODE in
     ;;
   1)
     echo "" >&2
-    echo "[sanitai pre-push] PUSH BLOCKED: real secrets detected in staged files." >&2
+    echo "[sanitai pre-push] PUSH BLOCKED: real secrets detected in pushed files." >&2
     echo "[sanitai pre-push] Rotate the exposed credential, then remove it from" >&2
     echo "[sanitai pre-push] the file and from git history before pushing." >&2
     echo "[sanitai pre-push] To skip (DANGEROUS): SANITAI_SKIP_HOOK=1 git push" >&2

@@ -1,0 +1,19 @@
+[package]
+name    = "sanitai-engine"
+version.workspace = true
+edition = "2021"
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+sanitai-core      = { path = "../sanitai-core" }
+sanitai-detectors = { path = "../sanitai-detectors" }
+sanitai-parsers   = { path = "../sanitai-parsers" }
+tracing           = { workspace = true }
+walkdir           = { workspace = true }
+dirs-next         = { workspace = true }
+rayon             = { workspace = true }
+zeroize           = { workspace = true }
+
+[dev-dependencies]
+tempfile          = { workspace = true }

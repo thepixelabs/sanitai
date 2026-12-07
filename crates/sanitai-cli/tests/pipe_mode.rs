@@ -34,24 +34,7 @@ use std::process::Command;
 /// Prefers a debug build; falls back to release. Both paths are checked so
 /// that CI release builds and local debug builds both work without changes.
 fn sanitai_bin() -> PathBuf {
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let workspace = manifest
-        .parent()
-        .and_then(|p| p.parent())
-        .expect("workspace root resolved from CARGO_MANIFEST_DIR");
-
-    let debug = workspace.join("target/debug/sanitai");
-    if debug.exists() {
-        return debug;
-    }
-    let release = workspace.join("target/release/sanitai");
-    assert!(
-        release.exists(),
-        "sanitai binary not found at {} or {}. Run `cargo build -p sanitai-cli` first.",
-        debug.display(),
-        release.display()
-    );
-    release
+    PathBuf::from(env!("CARGO_BIN_EXE_sanitai"))
 }
 
 /// Absolute path to a named fixture file under `tests/fixtures/`.

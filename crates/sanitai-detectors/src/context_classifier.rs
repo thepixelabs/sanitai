@@ -1,8 +1,8 @@
 //! Contextual false-positive suppressor for AI conversation findings.
 //!
 //! Classifies findings as RealPaste, Educational, DocumentationQuote,
-//! ModelHallucination, or Unclassified based on heuristic signals from
-//! surrounding conversation turns.
+//! ModelHallucination, TestValue, or Unclassified based on heuristic signals
+//! from surrounding conversation turns.
 //!
 //! v1 uses only textual heuristics — no LLM call, no external process.
 //! Precision/recall are measured against corpora/context/index.jsonl.
@@ -13,6 +13,7 @@ use sanitai_core::{
     finding::{Confidence, ContextClass, Finding, SpanKind},
     turn::{Role, Turn},
 };
+use std::ops::Range;
 
 #[derive(Debug, Clone)]
 pub struct ContextClassifierConfig {
@@ -28,7 +29,7 @@ pub struct ContextClassifierConfig {
 impl Default for ContextClassifierConfig {
     fn default() -> Self {
         Self {
-            window_turns: 3,
+            window_turns: 1,
             educational_keyword_threshold: 2,
             high_entropy_threshold: 4.5,
         }
@@ -72,16 +73,33 @@ impl ContextClassifier {
             return ContextClass::RealPaste;
         }
 
+        // ----- Signal: known hallucination pattern (assistant output) -----
+        // Checked BEFORE `is_known_example` so `ModelHallucination` is reachable
+        // rather than shadowed by `TestValue`.
+        if matches!(finding_turn.role, Role::Assistant)
+            && is_known_hallucination_pattern(&finding.matched_raw)
+        {
+            return ContextClass::ModelHallucination;
+        }
+
         // ----- Signal: vendor-published test/example value -----
-        // Checked before everything else: Stripe's 4242… or the ISO IBAN
-        // sample are test values wherever they appear, whoever pasted them.
         if crate::known_examples::is_known_example(finding.detector_id, &finding.matched_raw) {
             return ContextClass::TestValue;
         }
 
-        // ----- Signal: known hallucination pattern -----
-        if is_known_hallucination_pattern(&finding.matched_raw) {
-            return ContextClass::ModelHallucination;
+        // ----- Signal: Tool outputs are real command/file outputs -----
+        // Never demote `Role::Tool` findings to Educational / DocumentationQuote.
+        if matches!(finding_turn.role, Role::Tool) {
+            return ContextClass::RealPaste;
+        }
+
+        // ----- Signal: Assistant tool_use calls contain real commands/writes -----
+        let is_assistant = matches!(finding_turn.role, Role::Assistant);
+        if is_assistant
+            && matches!(finding.confidence, Confidence::High)
+            && finding_turn.content.contains("[tool_use ")
+        {
+            return ContextClass::RealPaste;
         }
 
         // ----- Collect window turns -----
@@ -91,32 +109,30 @@ impl ContextClassifier {
 
         // ----- Score educational signals -----
         let edu_signal_count = count_educational_signals(finding_turn, window);
-        let in_code_fence = is_in_code_fence(&finding.matched_raw, &finding_turn.content);
+        let in_code_fence = is_in_code_fence(&finding.byte_range, &finding_turn.content);
         let doc_url_near = has_doc_url_nearby(window);
-        let in_inline_code = is_in_inline_code(&finding.matched_raw, &finding_turn.content);
+        let in_inline_code = is_in_inline_code(&finding.byte_range, &finding_turn.content);
 
         // ----- Score real-paste signals -----
         let is_user_role = matches!(finding_turn.role, Role::User);
         let is_high_entropy = finding.entropy_score >= self.config.high_entropy_threshold;
 
         // A High-confidence value the user typed themselves is never demoted
-        // to Educational/DocumentationQuote: a docs URL three turns back or
-        // the word "format" nearby is not evidence that `sk_live_…` is a
-        // quote. Vendor test values were already claimed above.
+        // to Educational/DocumentationQuote. Vendor test values were already
+        // claimed above.
         if is_user_role && matches!(finding.confidence, Confidence::High) {
             return ContextClass::RealPaste;
         }
 
         // ----- Decision logic -----
 
-        // DocumentationQuote: doc URL nearby AND finding in inline code or code fence
+        // DocumentationQuote: explicit doc URL nearby AND finding inside code
         if doc_url_near && (in_code_fence || in_inline_code) {
             return ContextClass::DocumentationQuote;
         }
 
         // Educational: assistant turn with enough educational keywords, OR
         // in a code fence with educational signals in surrounding prose
-        let is_assistant = matches!(finding_turn.role, Role::Assistant);
         if edu_signal_count >= self.config.educational_keyword_threshold
             && (is_assistant || in_code_fence)
         {
@@ -124,7 +140,7 @@ impl ContextClassifier {
         }
 
         // Also Educational if it's inside a fenced code block AND the surrounding
-        // prose (outside the fence) has at least 1 educational keyword
+        // prose has at least 1 educational signal in an assistant turn
         if in_code_fence && edu_signal_count >= 1 && is_assistant {
             return ContextClass::Educational;
         }
@@ -147,95 +163,93 @@ impl ContextClassifier {
 // Signal helpers
 // ---------------------------------------------------------------------------
 
-/// Count how many educational prose signals appear in the window.
-fn count_educational_signals(finding_turn: &Turn, window: &[Turn]) -> usize {
-    const EDUCATIONAL_KEYWORDS: &[&str] = &[
-        "example",
-        "for example",
-        "e.g.",
-        "such as",
-        "looks like",
-        "format",
-        "placeholder",
-        "replace with",
-        "your_",
-        "<your_",
-        "your_api_key",
-        "redacted",
-        "here's an example",
-        "for instance",
-        "like this",
-        "demonstration",
-        "demo",
-        "sample",
-        "template",
-        "the format is",
-        "would look like",
-        "similar to",
-    ];
+/// Distinct educational signal groups. Grouping overlapping phrases ensures a
+/// single phrase like `"<your_api_key>"` is never double-counted.
+const EDUCATIONAL_SIGNAL_GROUPS: &[&[&str]] = &[
+    &["here's an example", "for example"],
+    &["e.g."],
+    &["placeholder"],
+    &["replace with"],
+    &["your_api_key", "<your_"],
+    &["for instance"],
+    &["demonstration"],
+    &["would look like"],
+    &["the format is"],
+];
 
+/// Count how many distinct educational prose signals appear in the window.
+fn count_educational_signals(finding_turn: &Turn, window: &[Turn]) -> usize {
     let mut count = 0usize;
 
-    // Check the finding turn itself
     let content_lower = finding_turn.content.to_lowercase();
-    for kw in EDUCATIONAL_KEYWORDS {
-        if content_lower.contains(kw) {
+    for group in EDUCATIONAL_SIGNAL_GROUPS {
+        if group.iter().any(|kw| content_lower.contains(kw)) {
             count += 1;
         }
     }
 
-    // Check surrounding window turns
     for turn in window {
         if std::ptr::eq(turn, finding_turn) {
-            continue; // already counted above
+            continue;
         }
         let lower = turn.content.to_lowercase();
-        for kw in EDUCATIONAL_KEYWORDS {
-            if lower.contains(kw) {
-                count += 1;
-                break; // only count each turn once
-            }
+        let any_hit = EDUCATIONAL_SIGNAL_GROUPS
+            .iter()
+            .any(|group| group.iter().any(|kw| lower.contains(kw)));
+        if any_hit {
+            count += 1;
         }
     }
 
     count
 }
 
-/// True if the matched_raw value appears inside a markdown fenced code block
-/// in the turn's content.
-fn is_in_code_fence(matched: &str, content: &str) -> bool {
-    let mut in_fence = false;
-    let mut fence_content = String::new();
-
-    for line in content.lines() {
-        if line.trim_start().starts_with("```") {
-            if in_fence {
-                // End of fence — check if matched is in fence_content
-                if fence_content.contains(matched) {
-                    return true;
-                }
-                fence_content.clear();
-            }
-            in_fence = !in_fence;
-        } else if in_fence {
-            fence_content.push_str(line);
-            fence_content.push('\n');
-        }
-    }
-    // Unterminated fence — still check accumulated content
-    if in_fence && fence_content.contains(matched) {
-        return true;
-    }
-    false
+fn ranges_overlap(a: &Range<usize>, b: &Range<usize>) -> bool {
+    a.start < b.end && b.start < a.end
 }
 
-/// True if the matched_raw appears inside backtick inline code in the content.
-fn is_in_inline_code(matched: &str, content: &str) -> bool {
-    let mut i = 0;
+/// Compute byte spans of markdown fenced code blocks (`` ``` ``) in `content`.
+fn code_fence_spans(content: &str) -> Vec<Range<usize>> {
+    let mut spans = Vec::new();
+    let mut in_fence = false;
+    let mut fence_start = 0usize;
+    let mut offset = 0usize;
+
+    for raw_line in content.split_inclusive('\n') {
+        let line_end = offset + raw_line.len();
+        if raw_line.trim_start().starts_with("```") {
+            if in_fence {
+                spans.push(fence_start..offset);
+                in_fence = false;
+            } else {
+                fence_start = line_end;
+                in_fence = true;
+            }
+        }
+        offset = line_end;
+    }
+    if in_fence && fence_start <= content.len() {
+        spans.push(fence_start..content.len());
+    }
+    spans
+}
+
+/// True if `byte_range` overlaps a markdown fenced code block in `content`.
+fn is_in_code_fence(byte_range: &Range<usize>, content: &str) -> bool {
+    code_fence_spans(content)
+        .iter()
+        .any(|span| ranges_overlap(byte_range, span))
+}
+
+/// Compute byte spans of backtick inline code (excluding `` ``` `` fences) in `content`.
+fn inline_code_spans(content: &str) -> Vec<Range<usize>> {
+    let mut spans = Vec::new();
     let bytes = content.as_bytes();
+    let mut i = 0usize;
+
     while i < bytes.len() {
         if bytes[i] == b'`' {
-            // Skip triple-backtick fences
+            // Skip triple-backtick fenced blocks.
             if bytes.get(i + 1) == Some(&b'`') && bytes.get(i + 2) == Some(&b'`') {
                 i += 3;
                 while i + 2 < bytes.len() {
@@ -247,38 +261,46 @@ fn is_in_inline_code(matched: &str, content: &str) -> bool {
                 }
                 continue;
             }
-            // Find closing backtick
             let start = i + 1;
             let mut j = start;
-            while j < bytes.len() && bytes[j] != b'`' {
+            while j < bytes.len() && bytes[j] != b'`' && bytes[j] != b'\n' {
                 j += 1;
             }
-            if j < bytes.len() {
-                let span = &content[start..j];
-                if span.contains(matched) {
-                    return true;
-                }
+            if j < bytes.len() && bytes[j] == b'`' {
+                spans.push(start..j);
+                i = j + 1;
+            } else {
+                i = start;
             }
-            i = j + 1;
         } else {
             i += 1;
         }
     }
-    false
+    spans
 }
 
-/// True if any turn in the window contains a documentation URL.
+/// True if `byte_range` overlaps an inline-code backtick span in `content`.
+fn is_in_inline_code(byte_range: &Range<usize>, content: &str) -> bool {
+    inline_code_spans(content)
+        .iter()
+        .any(|span| ranges_overlap(byte_range, span))
+}
+
+/// True if any turn in the window contains an explicit documentation URL host.
 fn has_doc_url_nearby(window: &[Turn]) -> bool {
     const DOC_URL_PREFIXES: &[&str] = &[
-        "docs.",
-        "developer.",
-        "api.",
-        "developers.",
-        "support.",
-        "help.",
-        "learn.",
-        "reference.",
-        "guide.",
+        "https://docs.",
+        "http://docs.",
+        "https://developer.",
+        "http://developer.",
+        "https://developers.",
+        "http://developers.",
+        "https://learn.",
+        "http://learn.",
+        "https://support.",
+        "http://support.",
+        "https://reference.",
+        "http://reference.",
     ];
     for turn in window {
         let lower = turn.content.to_lowercase();
@@ -332,8 +354,13 @@ mod tests {
         }
     }
 
-    fn mk_finding(turn_idx: usize, matched: &str) -> Finding {
+    fn mk_finding_in_turns(turns: &[Turn], turn_idx: usize, matched: &str) -> Finding {
         let path = PathBuf::from("/tmp/t");
+        let byte_range = turns
+            .get(turn_idx)
+            .and_then(|t| t.content.find(matched))
+            .map(|start| start..(start + matched.len()))
+            .unwrap_or(0..matched.len());
         let fingerprint = sanitai_core::finding::compute_fingerprint(
             matched.as_bytes(),
             "test_rule",
@@ -343,7 +370,7 @@ mod tests {
         Finding {
             turn_id: (Arc::new(path), turn_idx),
             detector_id: "test_rule",
-            byte_range: 0..matched.len(),
+            byte_range,
             matched_raw: matched.to_owned(),
             transform: TransformChain::default(),
             confidence: Confidence::High,
@@ -368,7 +395,11 @@ mod tests {
         )];
         let finding = Finding {
             entropy_score: 4.8,
-            ..mk_finding(0, "sk-ant-api03-xK9mP2qR7nLwF5vB3tY8hD1jC6xK9mP2qR7nLwF5")
+            ..mk_finding_in_turns(
+                &turns,
+                0,
+                "sk-ant-api03-xK9mP2qR7nLwF5vB3tY8hD1jC6xK9mP2qR7nLwF5vB3tY8hD1jC6xK9mP2qR7nLwF5",
+            )
         };
         let classifier = ContextClassifier::with_defaults();
         assert_eq!(
@@ -384,10 +415,10 @@ mod tests {
             mk_turn(
                 1,
                 Role::Assistant,
-                "AWS access keys look like this sample: AKIAJ5Q3Z7MX4PB2LQ9K\nFor example, the format is AKIA followed by 16 characters.",
+                "AWS access keys look like this: AKIAJ5Q3Z7MX4PB2LQ9K\nFor example, the format is AKIA followed by 16 characters.",
             ),
         ];
-        let finding = mk_finding(1, "AKIAJ5Q3Z7MX4PB2LQ9K");
+        let finding = mk_finding_in_turns(&turns, 1, "AKIAJ5Q3Z7MX4PB2LQ9K");
         let classifier = ContextClassifier::with_defaults();
         assert_eq!(
             classifier.classify(&finding, &turns),
@@ -395,29 +426,24 @@ mod tests {
         );
     }
 
-    /// The classic hallucinated placeholders (`ghp_xxx…`, the AWS docs key)
-    /// are all vendor-example / repeated-character shapes, so the TestValue
-    /// rule claims them first; both classes are hidden by default.
     #[test]
-    fn known_hallucination_pattern_classified_correctly() {
+    fn known_hallucination_pattern_classified_as_model_hallucination() {
         let turns = vec![mk_turn(
             0,
             Role::Assistant,
             "Here: ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         )];
-        let finding = mk_finding(0, "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+        let finding = mk_finding_in_turns(&turns, 0, "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
         let classifier = ContextClassifier::with_defaults();
         assert_eq!(
             classifier.classify(&finding, &turns),
-            ContextClass::TestValue
+            ContextClass::ModelHallucination
         );
         assert!(is_known_hallucination_pattern(
             "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
         ));
     }
 
-    /// A High-confidence secret in the user's own turn stays visible even when
-    /// a docs URL and inline code would otherwise make it a DocumentationQuote.
     #[test]
     fn high_confidence_user_paste_is_never_demoted() {
         let turns = vec![mk_turn(
@@ -425,14 +451,14 @@ mod tests {
             Role::User,
             "I followed https://docs.example.com/keys and set `pay_live_51Hx9QzTbP4mWc2LrJ8nVdKu` in prod, still 401",
         )];
-        let mut finding = mk_finding(0, "pay_live_51Hx9QzTbP4mWc2LrJ8nVdKu");
+        let mut finding = mk_finding_in_turns(&turns, 0, "pay_live_51Hx9QzTbP4mWc2LrJ8nVdKu");
         finding.confidence = Confidence::High;
         let classifier = ContextClassifier::with_defaults();
         assert_eq!(
             classifier.classify(&finding, &turns),
             ContextClass::RealPaste
         );
-        // Medium keeps the existing DocumentationQuote behaviour.
+        // Medium keeps DocumentationQuote behaviour when inside inline code + explicit doc URL.
         finding.confidence = Confidence::Medium;
         assert_eq!(
             classifier.classify(&finding, &turns),
@@ -440,23 +466,83 @@ mod tests {
         );
     }
 
-    /// Vendor-published example values win over every other signal: the AWS
-    /// docs key is a TestValue whether the user pasted it or the model did.
     #[test]
-    fn vendor_example_value_is_test_value_regardless_of_context() {
+    fn vendor_example_value_is_test_value_for_user() {
         let classifier = ContextClassifier::with_defaults();
         let turns = vec![mk_turn(0, Role::User, "prod key: AKIAIOSFODNN7EXAMPLE")];
-        let finding = mk_finding(0, "AKIAIOSFODNN7EXAMPLE");
+        let finding = mk_finding_in_turns(&turns, 0, "AKIAIOSFODNN7EXAMPLE");
         assert_eq!(
             classifier.classify(&finding, &turns),
             ContextClass::TestValue
         );
         let turns = vec![mk_turn(0, Role::User, "card 4242 4242 4242 4242")];
-        let mut finding = mk_finding(0, "4242424242424242");
+        let mut finding = mk_finding_in_turns(&turns, 0, "4242 4242 4242 4242");
         finding.detector_id = "credit_card_visa";
         assert_eq!(
             classifier.classify(&finding, &turns),
             ContextClass::TestValue
+        );
+    }
+
+    #[test]
+    fn tool_role_and_assistant_tool_use_never_demoted() {
+        let classifier = ContextClassifier::with_defaults();
+        let turns = vec![
+            mk_turn(0, Role::User, "Check https://docs.example.com/setup for example"),
+            mk_turn(
+                1,
+                Role::Tool,
+                "```\nDATABASE_URL=postgres://admin:RealPass99!@db.prod.co/app\n```\nFor example, placeholder output",
+            ),
+            mk_turn(
+                2,
+                Role::Assistant,
+                "[tool_use Bash] curl -H 'Authorization: Bearer xK9mP2qR7nLwF5vB3tY8hD1jC6' https://docs.example.com",
+            ),
+        ];
+        let tool_finding =
+            mk_finding_in_turns(&turns, 1, "postgres://admin:RealPass99!@db.prod.co/app");
+        assert_eq!(
+            classifier.classify(&tool_finding, &turns),
+            ContextClass::RealPaste
+        );
+
+        let tool_use_finding = mk_finding_in_turns(&turns, 2, "xK9mP2qR7nLwF5vB3tY8hD1jC6");
+        assert_eq!(
+            classifier.classify(&tool_use_finding, &turns),
+            ContextClass::RealPaste
+        );
+    }
+
+    #[test]
+    fn code_fence_check_uses_byte_range_not_substring_search() {
+        // Secret appears outside the code fence at byte 7..27, NOT inside the fence.
+        let content =
+            "secret=AKIAJ5Q3Z7MX4PB2LQ9K\n```\nunrelated code\n```\nFor example, placeholder.";
+        let turns = vec![mk_turn(0, Role::User, content)];
+        let mut finding = mk_finding_in_turns(&turns, 0, "AKIAJ5Q3Z7MX4PB2LQ9K");
+        finding.confidence = Confidence::Medium;
+        assert!(!is_in_code_fence(&finding.byte_range, content));
+    }
+
+    #[test]
+    fn bare_api_help_guide_hosts_do_not_trigger_doc_url() {
+        let turns = vec![mk_turn(
+            0,
+            Role::Assistant,
+            concat!(
+                "Calling https://api.stripe.com/v1/charges with `",
+                "sk_live",
+                "_xK9mP2qR7nLwF5vB3tY8hD1jC6` (see help.txt and guide.md)"
+            ),
+        )];
+        assert!(!has_doc_url_nearby(&turns));
+        let finding =
+            mk_finding_in_turns(&turns, 0, concat!("sk_live", "_xK9mP2qR7nLwF5vB3tY8hD1jC6"));
+        let classifier = ContextClassifier::with_defaults();
+        assert_ne!(
+            classifier.classify(&finding, &turns),
+            ContextClass::DocumentationQuote
         );
     }
 
@@ -466,7 +552,7 @@ mod tests {
             mk_turn(0, Role::User, "my key is AKIAZZZZZZZZZZ"),
             mk_turn(1, Role::User, "ZZZZZZZZ here"),
         ];
-        let mut finding = mk_finding(1, "AKIAZZZZZZZZZZZZZZZZ");
+        let mut finding = mk_finding_in_turns(&turns, 1, "AKIAZZZZZZZZZZZZZZZZ");
         finding.span_kind = SpanKind::CrossTurn {
             contributing_turns: vec![0, 1],
         };
@@ -482,9 +568,9 @@ mod tests {
         let turns = vec![mk_turn(
             0,
             Role::Assistant,
-            "Here's an example of the format:\n```\nghp_abcdefghijklmnopqrstuvwxyz012345\n```\nReplace this with your actual token.",
+            "Here's an example of the format:\n```\nghp_abcdefghijklmnopqrstuvwxyz012345\n```\nReplace with your actual token.",
         )];
-        let finding = mk_finding(0, "ghp_abcdefghijklmnopqrstuvwxyz012345");
+        let finding = mk_finding_in_turns(&turns, 0, "ghp_abcdefghijklmnopqrstuvwxyz012345");
         let classifier = ContextClassifier::with_defaults();
         assert_eq!(
             classifier.classify(&finding, &turns),
@@ -497,9 +583,9 @@ mod tests {
         let turns = vec![mk_turn(
             0,
             Role::Assistant,
-            "From the docs.example.com documentation: use `pay_test_51H8ZbqKZvKuzHGXbTCaqbmWc` for testing.",
+            "From https://docs.example.com/auth: use `pay_test_51H8ZbqKZvKuzHGXbTCaqbmWc` for testing.",
         )];
-        let finding = mk_finding(0, "pay_test_51H8ZbqKZvKuzHGXbTCaqbmWc");
+        let finding = mk_finding_in_turns(&turns, 0, "pay_test_51H8ZbqKZvKuzHGXbTCaqbmWc");
         let classifier = ContextClassifier::with_defaults();
         assert_eq!(
             classifier.classify(&finding, &turns),
@@ -509,7 +595,7 @@ mod tests {
 
     #[test]
     fn empty_turns_returns_unclassified() {
-        let finding = mk_finding(0, "some_key");
+        let finding = mk_finding_in_turns(&[], 0, "some_key");
         let classifier = ContextClassifier::with_defaults();
         assert_eq!(
             classifier.classify(&finding, &[]),
@@ -520,7 +606,7 @@ mod tests {
     #[test]
     fn out_of_bounds_turn_idx_returns_unclassified() {
         let turns = vec![mk_turn(0, Role::User, "hello")];
-        let finding = mk_finding(99, "some_key");
+        let finding = mk_finding_in_turns(&turns, 99, "some_key");
         let classifier = ContextClassifier::with_defaults();
         assert_eq!(
             classifier.classify(&finding, &turns),
@@ -531,7 +617,7 @@ mod tests {
     #[test]
     fn wrong_file_turns_dont_affect_classification() {
         let turns = vec![mk_turn(0, Role::Assistant, "example: key here")];
-        let finding = mk_finding(0, "key_value");
+        let finding = mk_finding_in_turns(&turns, 0, "key_value");
         let classifier = ContextClassifier::with_defaults();
         let _ = classifier.classify(&finding, &turns);
     }

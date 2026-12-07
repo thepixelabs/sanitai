@@ -25,6 +25,10 @@
 
 #![deny(clippy::unwrap_used)]
 
+pub mod file_redactor;
+
+pub use file_redactor::{redact_bytes, redact_file, RedactError, RedactFileReport, RedactedFormat};
+
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -40,7 +44,11 @@ type HmacSha256 = Hmac<Sha256>;
 
 pub struct Redactor {
     pub mode: RedactMode,
+    custom_mask: Option<String>,
     vault_counters: HashMap<String, usize>,
+    /// Cache mapping `(detector_id, matched_value)` to its assigned `${VAULT:...}`
+    /// placeholder so repeated occurrences of the same secret get the same ref.
+    vault_assigned: HashMap<(String, String), String>,
     /// Random per-process salt. 32 bytes is enough for HMAC-SHA256 and
     /// matches the common NIST recommendation for symmetric keys.
     session_salt: [u8; 32],
@@ -55,6 +63,13 @@ impl Redactor {
     /// pathological environments; callers that need real entropy should
     /// check `getrandom` health separately before invoking us.
     pub fn new(mode: RedactMode) -> Self {
+        Self::with_custom_mask(mode, None)
+    }
+
+    /// Build a redactor with an optional custom mask string used when
+    /// `mode == RedactMode::Mask`. An empty or `None` mask falls back to
+    /// `"[REDACTED]"`.
+    pub fn with_custom_mask(mode: RedactMode, custom_mask: Option<String>) -> Self {
         let mut salt = [0u8; 32];
         if getrandom::getrandom(&mut salt).is_err() {
             tracing::warn!("getrandom failed; using fallback salt (NOT cryptographically secure)");
@@ -72,9 +87,20 @@ impl Redactor {
         }
         Self {
             mode,
+            custom_mask,
             vault_counters: HashMap::new(),
+            vault_assigned: HashMap::new(),
             session_salt: salt,
         }
+    }
+
+    /// Compute the replacement string for a single `Finding` using its
+    /// `matched_raw` value and `detector_id`.
+    ///
+    /// Replacements are deterministic per distinct secret within this
+    /// `Redactor` instance for `Hash` and `VaultRef` modes.
+    pub fn replacement_for_finding(&mut self, finding: &Finding) -> String {
+        self.replacement_for(finding, &finding.matched_raw)
     }
 
     /// Replace every finding in `content` according to `self.mode` and return
@@ -122,7 +148,15 @@ impl Redactor {
 
     fn replacement_for(&mut self, finding: &Finding, matched: &str) -> String {
         match self.mode {
-            RedactMode::Mask => "[REDACTED]".to_string(),
+            RedactMode::Mask => self
+                .custom_mask
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("[REDACTED]")
+                .to_string(),
+            RedactMode::MaskWithType => {
+                format!("[{}]", finding.detector_id.to_ascii_uppercase())
+            }
             RedactMode::Hash => {
                 // HMAC-SHA256 over the matched bytes with the session salt as
                 // the key. We expose the first 4 bytes (8 hex chars) as a
@@ -147,12 +181,27 @@ impl Redactor {
                 format!("{prefix}[REDACTED]")
             }
             RedactMode::VaultRef => {
-                let counter = self
-                    .vault_counters
-                    .entry(finding.detector_id.to_string())
-                    .and_modify(|n| *n += 1)
-                    .or_insert(1);
-                format!("${{VAULT:{}_{}}}", finding.detector_id, counter)
+                if !matched.is_empty() {
+                    let key = (finding.detector_id.to_string(), matched.to_string());
+                    if let Some(existing) = self.vault_assigned.get(&key) {
+                        return existing.clone();
+                    }
+                    let counter = self
+                        .vault_counters
+                        .entry(finding.detector_id.to_string())
+                        .and_modify(|n| *n += 1)
+                        .or_insert(1);
+                    let placeholder = format!("${{VAULT:{}_{}}}", finding.detector_id, counter);
+                    self.vault_assigned.insert(key, placeholder.clone());
+                    placeholder
+                } else {
+                    let counter = self
+                        .vault_counters
+                        .entry(finding.detector_id.to_string())
+                        .and_modify(|n| *n += 1)
+                        .or_insert(1);
+                    format!("${{VAULT:{}_{}}}", finding.detector_id, counter)
+                }
             }
         }
     }
@@ -171,12 +220,19 @@ struct MergedSpan<'a> {
 fn merge_spans<'a>(sorted: &[&'a Finding], content: &str) -> Vec<MergedSpan<'a>> {
     let mut out: Vec<MergedSpan<'a>> = Vec::new();
     for f in sorted {
+        // Guard against inverted or empty ranges so slicing can never panic.
+        if f.byte_range.start >= f.byte_range.end {
+            continue;
+        }
         // Snap span boundaries to char boundaries defensively. Upstream
         // detectors should already emit aligned ranges, but if they don't
         // we'd rather silently widen than produce invalid UTF-8.
         let start = snap_down(content, f.byte_range.start.min(content.len()));
         let end_raw = f.byte_range.end.min(content.len());
         let end = snap_up(content, end_raw);
+        if start >= end {
+            continue;
+        }
 
         if let Some(last) = out.last_mut() {
             if start < last.range.end {
@@ -343,5 +399,50 @@ mod tests {
         let b = make_finding("d", 0, 3, "one");
         let out = r.redact(input, &[a, b]);
         assert_eq!(out, "[REDACTED] two three [REDACTED]");
+    }
+
+    #[test]
+    fn mask_with_type_uses_uppercased_detector_id() {
+        let mut r = Redactor::new(RedactMode::MaskWithType);
+        let input = "key=AKIAIOSFODNN7EXAMPLE";
+        let f = make_finding("aws_access_key", 4, 24, "AKIAIOSFODNN7EXAMPLE");
+        assert_eq!(r.redact(input, &[f]), "key=[AWS_ACCESS_KEY]");
+    }
+
+    #[test]
+    fn custom_mask_replaces_default_in_mask_mode() {
+        let mut r = Redactor::with_custom_mask(RedactMode::Mask, Some("***SECRET***".to_string()));
+        let input = "token=abc123 done";
+        let f = make_finding("generic_token", 6, 12, "abc123");
+        assert_eq!(r.redact(input, &[f]), "token=***SECRET*** done");
+
+        // Empty custom mask falls back to [REDACTED].
+        let mut r_empty = Redactor::with_custom_mask(RedactMode::Mask, Some(String::new()));
+        let f2 = make_finding("generic_token", 6, 12, "abc123");
+        assert_eq!(r_empty.redact(input, &[f2]), "token=[REDACTED] done");
+    }
+
+    #[test]
+    fn vault_ref_is_consistent_for_identical_secret() {
+        let mut r = Redactor::new(RedactMode::VaultRef);
+        let input = "AAA then AAA then BBB";
+        let a1 = make_finding("aws_key", 0, 3, "AAA");
+        let a2 = make_finding("aws_key", 9, 12, "AAA");
+        let b1 = make_finding("aws_key", 18, 21, "BBB");
+        let out = r.redact(input, &[a1, a2, b1]);
+        assert_eq!(
+            out,
+            "${VAULT:aws_key_1} then ${VAULT:aws_key_1} then ${VAULT:aws_key_2}"
+        );
+    }
+
+    #[test]
+    fn inverted_and_oob_ranges_do_not_panic() {
+        let mut r = Redactor::new(RedactMode::Mask);
+        let input = "hello world";
+        let inverted = make_finding("d", 8, 3, "bad");
+        let oob = make_finding("d", 50, 70, "oob");
+        let empty = make_finding("d", 4, 4, "");
+        assert_eq!(r.redact(input, &[inverted, oob, empty]), "hello world");
     }
 }
