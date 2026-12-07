@@ -5,6 +5,14 @@ entries are generated from conventional commit subjects on each release.
 
 <!-- version list -->
 
+## v0.6.1 (2026-12-07)
+
+### Bug Fixes
+
+- **deps**: Upgrade rusqlite, zip, serde_json, and pin-project-lite (MSRV 1.89)
+  ([`bff5e28`](https://github.com/thepixelabs/sanitai/commit/bff5e2809ddd26e6dfa9ac22cab3be708e2cac51))
+
+
 ## v0.6.0 (2026-12-07)
 
 ### Documentation
