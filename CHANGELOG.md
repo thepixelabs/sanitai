@@ -5,6 +5,28 @@ entries are generated from conventional commit subjects on each release.
 
 <!-- version list -->
 
+## v0.6.0 (2026-12-07)
+
+### Documentation
+
+- Update README, landing page, security, compliance & formula for v0.6.0
+  ([`fd00f0f`](https://github.com/thepixelabs/sanitai/commit/fd00f0fcf007a0b7f266abf977e50d0d492f8c7b))
+
+- **landing**: Add unmaintained notice box to hero
+  ([`049986b`](https://github.com/thepixelabs/sanitai/commit/049986b06efba55140f9bd85512119c445f13a33))
+
+- **landing**: Mark project as unmaintained
+  ([`1043b7f`](https://github.com/thepixelabs/sanitai/commit/1043b7f6be23a494500a96977c8d04af2e54db39))
+
+- **landing**: Showcase multi-tool AI coverage, tabbed CLI/TUI demo, and v0.5.1 capabilities
+  ([`5c74e2f`](https://github.com/thepixelabs/sanitai/commit/5c74e2f0cf16a0b5a16ac2cc079241eacd7d8559))
+
+### Features
+
+- 139 detectors, multi-core AI-only engine, universal vault checks, stateless sandbox & TUI
+  ([`39018ff`](https://github.com/thepixelabs/sanitai/commit/39018ff0ab55761c5f45459ea2d7cfc5581f7fb2))
+
+
 ## v0.5.1 (2026-09-18)
 
 ### Bug Fixes
